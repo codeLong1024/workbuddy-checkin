@@ -12,7 +12,7 @@ WorkBuddy / 腾讯 copilot 每日打卡积分全家桶 —— 读本机客户端
 
 | 模块 | 功能 | 安装位置 | 安装手册 |
 |------|------|------|------|
-| **oracle** 登录态代理 | checkin / travel 的**共同依赖**，不含业务 | `~/.workbuddy/scripts/wb_oracle/` | [oracle/README.md](oracle/README.md) |
+| **oracle** 登录态代理 | checkin / travel 的**共同依赖**（含共享鉴权底层 `wb_oracle_client.py`：客户端定位 + 代发 + 契约解析，客户端布局变更只改这一处） | `~/.workbuddy/scripts/wb_oracle/` | [oracle/README.md](oracle/README.md) |
 | **checkin** 每日签到 | 积分签到（幂等，今日已签跳过） | `~/.workbuddy/scripts/checkin/` | [checkin/README.md](checkin/README.md) |
 | **travel** 派猫旅行 | 派出暴富喵旅行 + 到点自动领奖 | `~/.workbuddy/scripts/travel/` | [travel/README.md](travel/README.md) |
 

@@ -29,7 +29,9 @@
 - 该保护钥**不以可直接读取的静态形式存在**——对客户端安装目录内全部 44 字符 base64 常量做
   `keyId` 比对，0 命中。只能进程内向原生绑定索取。
 - 定制版 Electron 能跑任意 app 目录（含 `package.json` + `main.js`）：
-  `WorkBuddy.exe <你的 app 目录>`。于是把客户端当「取数通道」——
+  `<客户端运行时> <你的 app 目录>`（5.11.3 起需 `ELECTRON_RUN_AS_NODE=1` 且直接传 `main.js`；
+  5.12.3 起顶层 `WorkBuddy.exe` 变为启动器，真实运行时在 `versions/<x.y.z>/WorkBuddy-app.exe`，
+  由 `wb_oracle_client.find_exe()` 统一定位）。于是把客户端当「取数通道」——
   **进程内取出凭证 → 立刻用 token 发 HTTP**，token 永不落盘。
 
 相关实现位置（客户端主进程代码保留了 `//#region src/main/...` 标注与注释，可按路径检索）：

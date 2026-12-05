@@ -2,10 +2,13 @@
  * wb_oracle —— 借 WorkBuddy 客户端自带的 Electron 运行时，在进程内取出 at-rest
  * 登录态，并代发一次已鉴权请求。token 只在内存里流转：不落盘、不打印、不进 argv。
  *
- * 用法（必须用 WorkBuddy.exe 当解释器）：
- *   WorkBuddy.exe <本目录> check                          诊断：打印 keyId/长度/指纹等非敏感信息
- *   WorkBuddy.exe <本目录> request GET  /path             发 GET
- *   WorkBuddy.exe <本目录> request POST /path '{"a":1}'   发 POST（第 5 个参数为请求体）
+ * 用法（必须用客户端的 Electron 本体当解释器，并置 ELECTRON_RUN_AS_NODE=1）：
+ *   <运行时> <本目录> check                          诊断：打印 keyId/长度/指纹等非敏感信息
+ *   <运行时> <本目录> request GET  /path             发 GET
+ *   <运行时> <本目录> request POST /path '{"a":1}'   发 POST（第 5 个参数为请求体）
+ * 运行时定位（5.12.3+ 顶层 WorkBuddy.exe 只是启动器，不接受跑脚本）：
+ *   Windows  versions/<x.y.z>/WorkBuddy-app.exe；macOS /Applications/.../MacOS/WorkBuddy
+ *   推荐直接用同目录 wb_oracle_client.py 的 find_exe()/request()，无需手写路径。
  *
  * 环境变量：WB_API_BASE  基址，默认 https://copilot.tencent.com
  *

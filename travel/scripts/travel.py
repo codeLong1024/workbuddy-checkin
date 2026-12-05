@@ -21,19 +21,26 @@
 
 登录态: 客户端 2026-09 起把 accessToken 改为 at-rest 信封存储，本脚本不再读 token，
 请求统一交给 wb_oracle/（借 WorkBuddy 客户端进程运行）在进程内取出并代发。
+客户端 5.11.3 起不再把传入目录当 app 执行，改为 ELECTRON_RUN_AS_NODE=1 直接跑 main.js。
 oracle 定位顺序：环境变量 WB_ORACLE_DIR > 脚本同级 > 上一级（~/.workbuddy/scripts/wb_oracle）。
-退出码 2 = 登录态不可用（缺 wb_oracle / 客户端未登录）。
+退出码 2 = 登录态不可用或缺 oracle 通道（不代表一定是未登录）。
 """
 
 import json
 import os
-import subprocess
 import sys
 
-ORACLE_EXE = os.path.join(
-    os.environ.get("LOCALAPPDATA", os.path.expanduser("~/AppData/Local")),
-    "Programs", "WorkBuddy", "WorkBuddy.exe")
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+# 鉴权底层共享模块（wb_oracle/wb_oracle_client.py）：客户端定位 / oracle 代发 /
+# 输出契约解析统一在彼处维护，客户端布局再变只改一处。
+_SHARE = os.environ.get("WB_ORACLE_DIR") or os.path.join(HERE, os.pardir, "wb_oracle")
+if _SHARE not in sys.path:
+    sys.path.insert(0, os.path.abspath(_SHARE))
+try:
+    import wb_oracle_client as _auth
+except ImportError:      # 共享层缺失：不 crash，调用时按退出码 2 报明确指引
+    _auth = None
 
 
 def ensure_utf8_console():
@@ -49,65 +56,19 @@ def ensure_utf8_console():
             pass
 
 
-def find_oracle_dir(here=None):
-    """定位 wb_oracle 目录，找不到返回 None。
-
-    顺序：WB_ORACLE_DIR 显式指定 > 脚本同级（单模块安装）> 上一级（共享安装）。
-    """
-    env = os.environ.get("WB_ORACLE_DIR")
-    if env:
-        return env if os.path.isfile(os.path.join(env, "main.js")) else None
-    here = here or HERE
-    for cand in (os.path.join(here, "wb_oracle"),
-                 os.path.join(here, os.pardir, "wb_oracle")):
-        if os.path.isfile(os.path.join(cand, "main.js")):
-            return os.path.abspath(cand)
-    return None
-
-
-def parse_oracle_output(text):
-    """解析 oracle stdout -> (http_status, body_dict)，定位不到状态返回 None。
-
-    不假定首行即状态：Electron 偶尔会往 stdout 打噪音，按 `HTTP <数字>` 定位，
-    该行之后全部内容作为 body。
-    """
-    lines = text.splitlines()
-    for i, line in enumerate(lines):
-        parts = line.split()
-        if len(parts) == 2 and parts[0] == "HTTP" and parts[1].isdigit():
-            rest = "\n".join(lines[i + 1:]).strip()
-            try:
-                return int(parts[1]), (json.loads(rest) if rest else {})
-            except ValueError:
-                return int(parts[1]), {"msg": rest}
-    return None
-
-
 def call(method, path, body=None):
-    """经 wb_oracle 发起已鉴权请求，返回 (http_status, json_body)。"""
-    if not os.path.isfile(ORACLE_EXE):
-        print("未找到 WorkBuddy 客户端: {}".format(ORACLE_EXE))
+    """经共享鉴权底层发起已鉴权请求，返回 (http_status, json_body)。"""
+    if _auth is None:
+        print("未找到 wb_oracle 目录（先安装 oracle 模块，或用 WB_ORACLE_DIR 指定）")
         sys.exit(2)
-    oracle = find_oracle_dir()
-    if not oracle:
-        print("未找到 wb_oracle 目录（可用 WB_ORACLE_DIR 指定），见仓库 oracle/README.md")
-        sys.exit(2)
-    args = [ORACLE_EXE, oracle, "request", method, path]
-    if body is not None:
-        args.append(json.dumps(body))
     try:
-        proc = subprocess.run(args, capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError) as e:
-        print("调用 oracle 失败: {}".format(e))
-        sys.exit(2)
-    if proc.returncode != 0:
-        print((proc.stderr or "").strip() or "登录态不可用，请重新登录 WorkBuddy 客户端")
-        sys.exit(2)
-    parsed = parse_oracle_output(proc.stdout)
-    if not parsed:
-        print("oracle 输出异常: {}".format(proc.stdout[:200]))
+        return _auth.request(method, path, body, here=HERE)
+    except _auth.OracleOutputError as e:
+        print(e)
         sys.exit(1)
-    return parsed
+    except _auth.OracleError as e:
+        print(e)
+        sys.exit(2)
 
 
 def fmt_time(ts):

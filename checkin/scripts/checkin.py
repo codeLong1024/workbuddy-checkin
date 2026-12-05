@@ -22,9 +22,7 @@ oracle 定位顺序：环境变量 WB_ORACLE_DIR > 脚本同级 > 上一级（~/
 """
 
 import argparse
-import json
 import os
-import subprocess
 import sys
 import time
 
@@ -34,14 +32,25 @@ CHECKIN_PATH = "/v2/billing/meter/daily-checkin"
 RETRIES = 2              # 网络/5xx 最多额外重试次数
 RETRY_DELAYS = (5, 10)   # 重试间隔（秒）
 
-ORACLE_EXE = os.path.join(
-    os.environ.get("LOCALAPPDATA", os.path.expanduser("~/AppData/Local")),
-    "Programs", "WorkBuddy", "WorkBuddy.exe")
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+# 鉴权底层共享模块（wb_oracle/wb_oracle_client.py）：客户端定位 / oracle 代发 /
+# 输出契约解析统一在彼处维护，客户端布局再变只改一处（与 travel.py 共用）。
+_SHARE = os.environ.get("WB_ORACLE_DIR") or os.path.join(HERE, os.pardir, "wb_oracle")
+if _SHARE not in sys.path:
+    sys.path.insert(0, os.path.abspath(_SHARE))
+try:
+    import wb_oracle_client as _auth
+except ImportError:      # 共享层缺失：调用时报明确指引，按退出码 2 处理
+    _auth = None
 
-class OracleError(RuntimeError):
-    """登录态 / oracle 层错误 —— 一律映射为退出码 2（重登即可），不做重试。"""
+
+class _StubOracleError(RuntimeError):
+    """_auth 缺失时的占位异常类型，保证 import 期不炸。"""
+
+
+# 复用共享层的错误类型：登录态/布局错误一律映射退出码 2（重登即可），不重试。
+OracleError = _auth.OracleError if _auth else _StubOracleError
 
 
 def ensure_utf8_console():
@@ -72,60 +81,11 @@ def already_checked(code, body):
     return code != 200 and "已签" in (body.get("msg") or "")
 
 
-def find_oracle_dir(here=None):
-    """定位 wb_oracle 目录，找不到返回 None。
-
-    顺序：WB_ORACLE_DIR 显式指定 > 脚本同级（单模块安装）> 上一级（共享安装）。
-    """
-    env = os.environ.get("WB_ORACLE_DIR")
-    if env:
-        return env if os.path.isfile(os.path.join(env, "main.js")) else None
-    here = here or HERE
-    for cand in (os.path.join(here, "wb_oracle"),
-                 os.path.join(here, os.pardir, "wb_oracle")):
-        if os.path.isfile(os.path.join(cand, "main.js")):
-            return os.path.abspath(cand)
-    return None
-
-
-def parse_oracle_output(text):
-    """解析 oracle stdout -> (http_status, body_dict)，定位不到状态返回 None。
-
-    不假定首行即状态：Electron 偶尔会往 stdout 打噪音，按 `HTTP <数字>` 定位，
-    该行之后全部内容作为 body。
-    """
-    lines = text.splitlines()
-    for i, line in enumerate(lines):
-        parts = line.split()
-        if len(parts) == 2 and parts[0] == "HTTP" and parts[1].isdigit():
-            rest = "\n".join(lines[i + 1:]).strip()
-            try:
-                return int(parts[1]), (json.loads(rest) if rest else {})
-            except ValueError:
-                return int(parts[1]), {"msg": rest}
-    return None
-
-
 def api(path):
-    """经 wb_oracle 发起一次已鉴权 POST（body {}），返回 (http_code, json_body)。"""
-    if not os.path.isfile(ORACLE_EXE):
-        raise OracleError("未找到 WorkBuddy 客户端: {}".format(ORACLE_EXE))
-    oracle = find_oracle_dir()
-    if not oracle:
-        raise OracleError("未找到 wb_oracle 目录（可用 WB_ORACLE_DIR 指定），见仓库 oracle/README.md")
-    try:
-        proc = subprocess.run(
-            [ORACLE_EXE, oracle, "request", "POST", path, "{}"],
-            capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError) as e:
-        raise OracleError("调用 oracle 失败: {}".format(e))
-    if proc.returncode != 0:
-        raise OracleError((proc.stderr or "").strip()
-                          or "登录态不可用，请重新登录 WorkBuddy 客户端")
-    parsed = parse_oracle_output(proc.stdout)
-    if not parsed:
-        raise OracleError("oracle 输出异常: {}".format(proc.stdout[:200]))
-    return parsed
+    """经共享鉴权底层发起一次已鉴权 POST（body {}），返回 (http_code, json_body)。"""
+    if _auth is None:
+        raise OracleError("未找到 wb_oracle 目录（先安装 oracle 模块，或用 WB_ORACLE_DIR 指定）")
+    return _auth.request("POST", path, {}, here=HERE)
 
 
 def call(path):

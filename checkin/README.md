@@ -65,7 +65,8 @@ python checkin.py --force   # 强制签到（忽略今日已签，依赖服务�
 |---|---|---|
 | 「活动: 未激活」 | 当前无签到活动 | 属正常状态 |
 | 输出「未找到 wb_oracle 目录」 | 没装 oracle 模块，或装在自定义位置 | 按 [`oracle/README.md`](../oracle/README.md) 安装；自定义位置用环境变量 `WB_ORACLE_DIR` 指定 |
-| 输出「未找到 WorkBuddy 客户端」 | 客户端未安装或路径不同 | 确认客户端安装位置，脚本默认 `%LOCALAPPDATA%\Programs\WorkBuddy\WorkBuddy.exe` |
+| 输出「未找到 WorkBuddy 客户端」 | 客户端未安装或路径不同 | 确认客户端安装位置；脚本经共享层自动定位（Windows 默认 `%LOCALAPPDATA%\Programs\WorkBuddy` 下 `versions/<x>/WorkBuddy-app.exe`，旧布局回退顶层 `WorkBuddy.exe`；macOS `/Applications/WorkBuddy.app/Contents/MacOS`） |
+| 输出「oracle 输出异常」且只有 `activation-log launch` 几行 | 5.12.3+ 顶层 `WorkBuddy.exe` 是启动器，不能当解释器 | 更新 oracle 模块（共享层 `find_exe()` 已处理版本化布局），见 [`oracle/README.md`](../oracle/README.md) |
 | 状态显示未签但签到返回已签 | 服务端状态缓存延迟 | 以签到接口 `code=10001` 为准，属预期行为 |
 
 ## 卸载

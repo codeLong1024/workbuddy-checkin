@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""离线测试：oracle 输出解析契约 + 退出码语义 + 幂等判定 + 控制台编码。
+"""离线测试：oracle 输出解析契约 + 退出码语义 + 幂等判定 + 控制台编码 + 客户端定位。
 
     python -m unittest discover -s tests -v
 
 不访问网络、不需要登录态。需要真实 WorkBuddy 客户端的端到端用例会自动跳过。
+鉴权底层已收敛为 oracle/scripts/wb_oracle/wb_oracle_client.py（travel/checkin 共用），
+契约用例直接测共享层。
 """
 
 import importlib.util
@@ -17,11 +19,12 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ORACLE_DIR = os.path.join(ROOT, "oracle", "scripts", "wb_oracle")
 
 
-def _load(rel):
-    """按路径加载脚本（两个模块都不在包内）。"""
-    name = rel.replace("/", "_")[:-3]
+def _load(rel, name=None):
+    """按路径加载脚本（各模块都不在包内）。"""
+    name = name or rel.replace("/", "_")[:-3]
     spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, rel))
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
@@ -29,80 +32,53 @@ def _load(rel):
     return mod
 
 
+AUTH = _load(os.path.join("oracle", "scripts", "wb_oracle", "wb_oracle_client.py").replace(os.sep, "/"),
+             name="wb_oracle_client")
 TRAVEL = _load("travel/scripts/travel.py")
 CHECKIN = _load("checkin/scripts/checkin.py")
-MODS = (("travel", TRAVEL), ("checkin", CHECKIN))
-
-
-def _client_exe():
-    cands = (
-        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "WorkBuddy", "WorkBuddy.exe"),
-        "/Applications/WorkBuddy.app/Contents/MacOS/WorkBuddy",
-    )
-    for c in cands:
-        if c and os.path.isfile(c):
-            return c
-    return None
 
 
 class TestParseOracleOutput(unittest.TestCase):
     """stdout 契约：按 `HTTP <3位数字>` 定位，该行之后全部内容为 body。"""
 
     def test_clean(self):
-        for name, mod in MODS:
-            with self.subTest(mod=name):
-                self.assertEqual(mod.parse_oracle_output('HTTP 200\n{"code":0}'),
-                                 (200, {"code": 0}))
+        self.assertEqual(AUTH.parse_output('HTTP 200\n{"code":0}'),
+                         (200, {"code": 0}))
 
     def test_leading_noise(self):
-        """Electron 可能往 stdout 打噪音，首行不一定是状态。"""
-        text = 'electron noise\nHTTP 200\n{"code":0,"msg":"OK"}\n'
-        for name, mod in MODS:
-            with self.subTest(mod=name):
-                self.assertEqual(mod.parse_oracle_output(text),
-                                 (200, {"code": 0, "msg": "OK"}))
+        """客户端可能往 stdout 打噪音（如 activation-log），首行不一定是状态。"""
+        text = 'activation-log launch version=5.12.3\nHTTP 200\n{"code":0,"msg":"OK"}\n'
+        self.assertEqual(AUTH.parse_output(text), (200, {"code": 0, "msg": "OK"}))
 
     def test_multiline_body(self):
         text = 'HTTP 200\n{\n "a": 1,\n "b": [1, 2]\n}\n'
-        for name, mod in MODS:
-            with self.subTest(mod=name):
-                self.assertEqual(mod.parse_oracle_output(text), (200, {"a": 1, "b": [1, 2]}))
+        self.assertEqual(AUTH.parse_output(text), (200, {"a": 1, "b": [1, 2]}))
 
     def test_error_status_html_body(self):
         """401 时网关回 HTML：状态码必须保留，原文收进 msg。"""
         text = "HTTP 401\n<html><title>401 Authorization Required</title></html>\n"
-        for name, mod in MODS:
-            with self.subTest(mod=name):
-                code, body = mod.parse_oracle_output(text)
-                self.assertEqual(code, 401)
-                self.assertIn("401", body["msg"])
+        code, body = AUTH.parse_output(text)
+        self.assertEqual(code, 401)
+        self.assertIn("401", body["msg"])
 
     def test_empty_body(self):
-        for name, mod in MODS:
-            with self.subTest(mod=name):
-                self.assertEqual(mod.parse_oracle_output("HTTP 204\n"), (204, {}))
+        self.assertEqual(AUTH.parse_output("HTTP 204\n"), (204, {}))
 
     def test_status_line_without_body(self):
-        for name, mod in MODS:
-            with self.subTest(mod=name):
-                self.assertEqual(mod.parse_oracle_output("HTTP 500"), (500, {}))
+        self.assertEqual(AUTH.parse_output("HTTP 500"), (500, {}))
 
     def test_no_status_line(self):
-        for name, mod in MODS:
-            with self.subTest(mod=name):
-                self.assertIsNone(mod.parse_oracle_output("boom\nnothing here"))
+        self.assertIsNone(AUTH.parse_output("boom\nnothing here"))
 
     def test_status_word_inside_body_not_confused(self):
         """body 里出现 "HTTP 200" 字样时，应以第一处可解析行为准。"""
         text = 'HTTP 200\n{"msg":"upstream said HTTP 500"}\n'
-        for name, mod in MODS:
-            with self.subTest(mod=name):
-                self.assertEqual(mod.parse_oracle_output(text),
-                                 (200, {"msg": "upstream said HTTP 500"}))
+        self.assertEqual(AUTH.parse_output(text),
+                         (200, {"msg": "upstream said HTTP 500"}))
 
 
 class TestFindOracleDir(unittest.TestCase):
-    """定位规则：WB_ORACLE_DIR > 脚本同级（单模块安装）> 上一级（共享安装）。"""
+    """定位规则：WB_ORACLE_DIR > 脚本同级（单模块安装）> 上一级（共享安装）> here 自身。"""
 
     def setUp(self):
         self._saved = os.environ.pop("WB_ORACLE_DIR", None)
@@ -122,52 +98,93 @@ class TestFindOracleDir(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             exp = self._mk(tmp, "wb_oracle")
             os.environ["WB_ORACLE_DIR"] = exp
-            for name, mod in MODS:
-                with self.subTest(mod=name):
-                    self.assertEqual(mod.find_oracle_dir(os.path.join(tmp, "elsewhere")),
-                                     os.path.abspath(exp))
+            self.assertEqual(AUTH.find_dir(os.path.join(tmp, "elsewhere")),
+                             os.path.abspath(exp))
 
     def test_env_override_invalid_returns_none(self):
         """指定了但目录里没有 main.js —— 明确失败，不静默回退到其它位置。"""
         with tempfile.TemporaryDirectory() as tmp:
             self._mk(tmp, "wb_oracle")
             os.environ["WB_ORACLE_DIR"] = os.path.join(tmp, "nope")
-            for name, mod in MODS:
-                with self.subTest(mod=name):
-                    self.assertIsNone(mod.find_oracle_dir(tmp))
+            self.assertIsNone(AUTH.find_dir(tmp))
 
     def test_same_level(self):
         with tempfile.TemporaryDirectory() as tmp:
             exp = self._mk(tmp, "wb_oracle")
-            for name, mod in MODS:
-                with self.subTest(mod=name):
-                    self.assertEqual(mod.find_oracle_dir(tmp), os.path.abspath(exp))
+            self.assertEqual(AUTH.find_dir(tmp), os.path.abspath(exp))
 
     def test_parent_level(self):
         with tempfile.TemporaryDirectory() as tmp:
             exp = self._mk(tmp, "wb_oracle")
             scripts = os.path.join(tmp, "checkin")
             os.makedirs(scripts, exist_ok=True)
-            for name, mod in MODS:
-                with self.subTest(mod=name):
-                    self.assertEqual(mod.find_oracle_dir(scripts), os.path.abspath(exp))
+            self.assertEqual(AUTH.find_dir(scripts), os.path.abspath(exp))
+
+    def test_self_dir(self):
+        """client 与 main.js 同目录（仓库内 oracle/scripts/wb_oracle 的情形）。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            self._mk(tmp, "x")            # 保证 tmp 里有 main.js（_mk 会建子目录，忽略）
+            open(os.path.join(tmp, "main.js"), "w").close()
+            self.assertEqual(AUTH.find_dir(tmp), os.path.abspath(tmp))
 
     def test_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for name, mod in MODS:
-                with self.subTest(mod=name):
-                    self.assertIsNone(mod.find_oracle_dir(tmp))
+            self.assertIsNone(AUTH.find_dir(tmp))
 
     def test_dir_without_main_js_ignored(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, "wb_oracle"), exist_ok=True)
-            for name, mod in MODS:
-                with self.subTest(mod=name):
-                    self.assertIsNone(mod.find_oracle_dir(tmp))
+            self.assertIsNone(AUTH.find_dir(tmp))
+
+
+class TestFindExe(unittest.TestCase):
+    """客户端定位：5.12.3+ 版本化布局取 versions/<最大版本>/WorkBuddy-app.exe，
+    旧布局回退顶层 WorkBuddy.exe；都没有时返回 None（不得返回不存在的路径）。"""
+
+    def _mk_exe(self, *parts):
+        p = os.path.join(self.tmp, *parts)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, "w").close()
+        return p
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.tmp = self._td.name
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def test_versions_layout_picks_max(self):
+        self._mk_exe("versions", "5.12.3", "WorkBuddy-app.exe")
+        self._mk_exe("versions", "5.9.0", "WorkBuddy-app.exe")
+        self._mk_exe("WorkBuddy.exe")
+        got = AUTH.find_exe(self.tmp)
+        self.assertEqual(got, os.path.join(self.tmp, "versions", "5.12.3", "WorkBuddy-app.exe"))
+
+    def test_version_numeric_not_lexicographic(self):
+        """5.9.0 版本号大于 5.12.3？不——按数值段比较：5.12.3 胜。防 lexicographic 误排。"""
+        self._mk_exe("versions", "5.9.0", "WorkBuddy-app.exe")
+        self._mk_exe("versions", "5.12.3", "WorkBuddy-app.exe")
+        got = AUTH.find_exe(self.tmp)
+        self.assertIn(os.path.join("5.12.3"), got)
+
+    def test_fallback_legacy(self):
+        self._mk_exe("WorkBuddy.exe")
+        self.assertEqual(AUTH.find_exe(self.tmp),
+                         os.path.join(self.tmp, "WorkBuddy.exe"))
+
+    def test_nothing_installed(self):
+        self.assertIsNone(AUTH.find_exe(os.path.join(self.tmp, "nope")))
+
+    def test_missing_exe_raises_not_crash(self):
+        """客户端不存在时 request() 抛 OracleError（调用方映射退出码 2）。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(AUTH.OracleError):
+                AUTH.request("GET", "/x", here=tmp)
 
 
 class TestCliGuards(unittest.TestCase):
-    """缺客户端时必须给明确退出码 2，而不是抛 traceback（那会变成退出码 1）。"""
+    """缺客户端/缺共享层时必须给明确退出码 2，而不是抛 traceback（那会变成退出码 1）。"""
 
     def setUp(self):
         self._td = tempfile.TemporaryDirectory()
@@ -176,11 +193,14 @@ class TestCliGuards(unittest.TestCase):
     def tearDown(self):
         self._td.cleanup()
 
-    def _run(self, script, *args):
+    def _run(self, script, *args, oracle=None):
         env = dict(os.environ, LOCALAPPDATA=self.empty_localappdata)
-        env.pop("WB_ORACLE_DIR", None)          # 用例只验证「缺客户端」路径
+        if oracle is None:
+            env["WB_ORACLE_DIR"] = ORACLE_DIR   # 只测「缺客户端」，共享层就位
+        else:
+            env["WB_ORACLE_DIR"] = oracle       # 测「缺共享层」
         return subprocess.run([sys.executable, os.path.join(ROOT, script), *args],
-                              capture_output=True, text=True, env=env, timeout=60)
+                              capture_output=True, text=True, env=env, timeout=120)
 
     def test_travel_no_client(self):
         p = self._run("travel/scripts/travel.py", "status")
@@ -194,18 +214,37 @@ class TestCliGuards(unittest.TestCase):
         self.assertIn("未找到 WorkBuddy 客户端", p.stdout)
         self.assertNotIn("Traceback", p.stderr)
 
+    def test_travel_no_shared_module(self):
+        """WB_ORACLE_DIR 指向空目录（无 wb_oracle_client.py）→ 退出码 2 + 指引，不崩。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            p = self._run("travel/scripts/travel.py", "status", oracle=tmp)
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertNotIn("Traceback", p.stderr)
+
+    def test_checkin_no_shared_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = self._run("checkin/scripts/checkin.py", "--dry-run", oracle=tmp)
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertNotIn("Traceback", p.stderr)
+
     def test_travel_unknown_command(self):
-        p = self._run("travel/scripts/travel.py", "bogus")
+        env = dict(os.environ, WB_ORACLE_DIR=ORACLE_DIR)
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "travel/scripts/travel.py"), "bogus"],
+                           capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual(p.returncode, 1)
         self.assertIn("未知命令", p.stdout)
 
     def test_travel_no_args_prints_usage(self):
-        p = self._run("travel/scripts/travel.py")
+        env = dict(os.environ, WB_ORACLE_DIR=ORACLE_DIR)
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "travel/scripts/travel.py")],
+                           capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual(p.returncode, 1)
         self.assertIn("用法", p.stdout)
 
     def test_checkin_bad_flag(self):
-        p = self._run("checkin/scripts/checkin.py", "--nope")
+        env = dict(os.environ, WB_ORACLE_DIR=ORACLE_DIR)
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "checkin/scripts/checkin.py"), "--nope"],
+                           capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual(p.returncode, 2)          # argparse 用法错误
         self.assertIn("usage", p.stderr.lower())
 
@@ -250,7 +289,7 @@ class TestConsoleEncoding(unittest.TestCase):
         self._td.cleanup()
 
     def test_callable_and_idempotent(self):
-        for name, mod in MODS:
+        for name, mod in (("travel", TRAVEL), ("checkin", CHECKIN)):
             with self.subTest(mod=name):
                 mod.ensure_utf8_console()
                 mod.ensure_utf8_console()               # 重复调用不应抛
@@ -262,10 +301,9 @@ class TestConsoleEncoding(unittest.TestCase):
                              ("travel/scripts/travel.py", ["status"])):
             with self.subTest(script=script):
                 env = dict(os.environ, LOCALAPPDATA=self.no_client,
-                           PYTHONIOENCODING="ascii")
-                env.pop("WB_ORACLE_DIR", None)
+                           PYTHONIOENCODING="ascii", WB_ORACLE_DIR=ORACLE_DIR)
                 p = subprocess.run([sys.executable, os.path.join(ROOT, script), *args],
-                                   capture_output=True, env=env, timeout=60)
+                                   capture_output=True, env=env, timeout=120)
                 self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
                 self.assertNotIn(b"UnicodeEncodeError", p.stderr)
                 self.assertNotIn(b"Traceback", p.stderr)
@@ -273,22 +311,31 @@ class TestConsoleEncoding(unittest.TestCase):
 
 class TestOracleAssets(unittest.TestCase):
     def test_package_json_entry(self):
-        path = os.path.join(ROOT, "oracle", "scripts", "wb_oracle", "package.json")
+        path = os.path.join(ORACLE_DIR, "package.json")
         with open(path, encoding="utf-8") as f:
             self.assertEqual(json.load(f)["main"], "main.js")
 
+    def test_client_module_ships_with_oracle(self):
+        """共享层必须与 main.js 同目录分发（安装手册是整目录 cp）。"""
+        self.assertTrue(os.path.isfile(os.path.join(ORACLE_DIR, "wb_oracle_client.py")))
+
     @unittest.skipUnless(shutil.which("node"), "未安装 node，跳过 JS 语法检查")
     def test_main_js_syntax(self):
-        path = os.path.join(ROOT, "oracle", "scripts", "wb_oracle", "main.js")
+        path = os.path.join(ORACLE_DIR, "main.js")
         p = subprocess.run([shutil.which("node"), "--check", path],
                            capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
 
 
+def _client_exe():
+    """用共享层定位（与脚本运行时同一套规则）。"""
+    return AUTH.find_exe()
+
+
 class TestOracleIntegration(unittest.TestCase):
     """端到端：用真实客户端跑 oracle。只读（check / status），不签到、不派出。"""
 
-    ORACLE = os.path.join(ROOT, "oracle", "scripts", "wb_oracle")
+    ORACLE = ORACLE_DIR
 
     def setUp(self):
         exe = _client_exe()
@@ -297,13 +344,15 @@ class TestOracleIntegration(unittest.TestCase):
         self.exe = exe
 
     def _oracle(self, *args):
+        env = dict(os.environ, ELECTRON_RUN_AS_NODE="1")
         return subprocess.run([self.exe, self.ORACLE, *args],
-                              capture_output=True, text=True, timeout=180)
+                              capture_output=True, text=True, timeout=180, env=env)
 
     def test_check(self):
         p = self._oracle("check")
         if p.returncode != 0:
             self.skipTest("登录态不可用（未登录客户端？）: {}".format(p.stderr.strip()[:200]))
+        # check 模式直接输出 JSON（无 HTTP 契约行，那是 request 模式的）
         d = json.loads(p.stdout.strip().splitlines()[-1])
         self.assertTrue(d["ok"])
         for k in ("protectorKeyId", "tokenLength", "tokenFingerprint", "uidTail"):
@@ -311,8 +360,14 @@ class TestOracleIntegration(unittest.TestCase):
         self.assertNotIn("atRestSecretKey", p.stdout)          # 不得泄漏保护钥
         self.assertGreater(d["tokenLength"], 100)
 
+    def test_find_exe_is_versions_runtime(self):
+        """装了 5.12.3+ 的机器上，定位结果不能是顶层启动器（否则 oracle 必挂）。"""
+        if not os.path.isdir(os.path.join(os.path.dirname(self.exe), "versions")):
+            self.skipTest("旧布局（无 versions/），跳过")
+        self.assertNotEqual(os.path.basename(self.exe), "WorkBuddy.exe")
+
     def test_travel_status_end_to_end(self):
-        """travel.py 走 oracle 拿 status，必须是退出码 0 + 可读输出。
+        """travel.py 走共享层拿 status，必须是退出码 0 + 可读输出。
 
         从仓库目录直接跑（未安装到 ~/.workbuddy）时用 WB_ORACLE_DIR 指向仓库内的 oracle。
         """
