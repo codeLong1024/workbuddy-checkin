@@ -1,6 +1,8 @@
 # oracle 模块：登录态代理
 
-checkin / travel 的**共同依赖**，不含业务逻辑。客户端 2026-09 起把 `accessToken` 改为 at-rest 信封存储，脚本不再读明文 token，请求统一经本模块在**进程内**取出凭证并代发（token 不落盘、不打印、不进 argv）。
+checkin / travel 的**共同依赖**，不含业务逻辑。客户端 2026-09 起把 `accessToken` 改为 at-rest 信封存储，脚本不再读明文 token，请求统一经本模块在**进程内**取出凭证并代发。
+
+**凭证承诺**：token 不落盘、不进日志、不进 argv；在调用方显式门禁（`WB_ORACLE_ALLOW_TOKEN=1` + `token` 子命令）下，可经 stdout 管道一次性输出给本机可信进程（见下文「token 模式」）。其余模式（check/request）不输出任何凭证。
 
 **没装它，另外两个模块都跑不起来。**
 
@@ -56,6 +58,7 @@ export ELECTRON_RUN_AS_NODE=1
 "$WB" "$O" check                                          # 诊断：keyId / 长度 / 指纹（不打印凭证）
 "$WB" "$O" request GET  /activity/growth/buddy/travel/status
 "$WB" "$O" request POST /v2/billing/meter/daily-checkin '{}'
+WB_ORACLE_ALLOW_TOKEN=1 "$WB" "$O" token                   # 门禁下输出 WBCRED 信封（见「token 模式」）
 ```
 
 Python 侧直接复用（脚本用的就是它）：
@@ -67,12 +70,55 @@ code, body = auth.request("GET", "/activity/growth/buddy/travel/status")
 
 | 项 | 约定 |
 |---|---|
-| stdout | 含一行 `HTTP <status>`，该行之后全部内容为接口原始 body |
-| 退出码 0 | 已发出请求（HTTP 非 2xx 也照常打印 body，业务错误看 body 的 `code` / `msg`） |
-| 退出码 3 | 取用凭证或环境错误，细节在 stderr → 调用方据此提示重新登录 |
+| stdout（request） | 含一行 `HTTP <status>`，该行之后全部内容为接口原始 body |
+| stdout（token） | 单行 `WBCRED <json>`（schema=2，见下节） |
+| stdout（check） | 单行 JSON 诊断，不含凭证 |
+| 退出码 0 | 成功（HTTP 非 2xx 也照常打印 body，业务错误看 body 的 `code` / `msg`） |
+| 退出码 3 | 取用凭证、门禁未开启或环境错误，细节在 stderr → 调用方据此提示重新登录 |
 | `WB_API_BASE` | 换基址，默认 `https://copilot.tencent.com` |
+| `WB_ORACLE_ALLOW_TOKEN` | 仅字面 `"1"` 放行 token 模式；其余任何值都拒绝 |
 
 调用方解析时按 `^HTTP \d{3}$` 定位，**不要假定首行就是状态**（客户端偶尔会往 stdout 打噪音）。共享层的 `parse_output()` 已如此实现。
+
+## token 模式
+
+把取出的 accessToken 经 stdout 管道一次性交给本机可信进程（如本机模型网关按 `expiresAt` 缓存与刷新）。适用场景**仅限本机可信工具**；是否启用由使用者自行评估。
+
+**门禁**（显式同意 + 默认拒绝）：
+
+```bash
+WB_ORACLE_ALLOW_TOKEN=1 "$WB" "$O" token    # → stdout 单行 WBCRED 信封
+```
+
+- 未设置环境变量（或值不是字面 `"1"`）时调用 `token` 子命令：stderr 提示、退出码 3，不启动客户端、不读登录态。
+- **调用方即消费方**：谁设置门禁并调用，谁负责保管拿到的 token。
+- **停用方式**：不设置该环境变量即可，无后台状态、无开关文件。
+- **勿把该变量持久化**进 shell profile / 系统环境变量——那会让默认拒绝永久失效。
+
+**WBCRED 信封契约（schema = 2）**：
+
+```
+WBCRED {"schema":2,"ok":true,"token":"…","expiresAt":1765…,"uid":"…","profile":{…}}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `schema` | int | 契约版本，当前 **2**；调用方不认识必须硬失败 |
+| `ok` | bool | 固定 true |
+| `token` | string | 明文 accessToken，仅本次 stdout 管道内出现 |
+| `expiresAt` | int \| null | 毫秒 epoch，与客户端写入口径一致；**null 时调用方必须视为不可缓存** |
+| `uid` | string | 账号 uid |
+| `profile` | object | `appVersion` / `cliVersion` / `deploymentType` / `cliPkgDir` / `exePath`，全非敏感 |
+
+加字段必须递增 `schema`；调用方对陌生 schema **硬失败**，禁止"读不到就沿用旧值"（静默沿用会让过期字段冻结在旧值上）。
+
+**威胁模型**（定位是显式同意 + 默认拒绝，**不是安全边界**）：
+
+- **防得住**：误调用（默认拒绝）、未声明门禁的调用路径、token 落盘 / 进日志 / 进 argv / 进命令行历史。
+- **防不住**：同一 Windows 账户下的恶意进程——它可以自行设置 `WB_ORACLE_ALLOW_TOKEN=1` 并调用 token 模式。同账户恶意软件的隔离需要独立用户账户 / 服务隔离，超出本工具范围；任何更复杂的本地门禁同样防不住它。
+- **启用前提**：调用方必须为本机可信进程。
+
+**Python 侧（`wb_oracle_client.py`）不提供 token 模式**：保持只读，避免签到/旅行调用方误触；直接消费方用命令行子进程边界已经足够清晰。
 
 ## 客户端布局变迁（重要）
 

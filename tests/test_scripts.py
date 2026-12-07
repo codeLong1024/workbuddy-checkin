@@ -362,7 +362,8 @@ class TestOracleIntegration(unittest.TestCase):
 
     def test_find_exe_is_versions_runtime(self):
         """装了 5.12.3+ 的机器上，定位结果不能是顶层启动器（否则 oracle 必挂）。"""
-        if not os.path.isdir(os.path.join(os.path.dirname(self.exe), "versions")):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(self.exe)))  # <root>/versions/<x.y.z>/exe → <root>
+        if not os.path.isdir(os.path.join(root, "versions")):
             self.skipTest("旧布局（无 versions/），跳过")
         self.assertNotEqual(os.path.basename(self.exe), "WorkBuddy.exe")
 

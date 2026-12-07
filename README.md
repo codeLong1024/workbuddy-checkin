@@ -41,7 +41,7 @@ python -m unittest discover -s tests -v
 
 ## 安全
 
-- 脚本不存储任何凭证，不存在配置文件；token 只在 oracle 进程内存里流转，不落盘、不打印、不进 argv
+- 脚本不存储任何凭证，不存在配置文件；token 不落盘、不进日志、不进 argv。仅在显式门禁（`WB_ORACLE_ALLOW_TOKEN=1` + `token` 子命令）下，token 可经 stdout 管道一次性输出给本机可信进程（详见 oracle/README.md「token 模式」）；其余模式不输出任何凭证
 - 登录态文件 `%LOCALAPPDATA%\CodeBuddyExtension\Data\Public\auth\workbuddy-desktop.info` 请勿分享
 
 ## 免责声明（Disclaimer）

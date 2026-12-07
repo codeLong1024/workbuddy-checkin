@@ -1,20 +1,28 @@
 /**
  * wb_oracle —— 借 WorkBuddy 客户端自带的 Electron 运行时，在进程内取出 at-rest
- * 登录态，并代发一次已鉴权请求。token 只在内存里流转：不落盘、不打印、不进 argv。
+ * 登录态，并代发一次已鉴权请求。
+ *
+ * 凭证安全承诺：token 不落盘、不进日志、不进 argv；在调用方显式门禁
+ * （WB_ORACLE_ALLOW_TOKEN=1 + token 子命令）下，可经 stdout 管道一次性输出给
+ * 本机可信进程。其余模式（check/request）不输出任何凭证。
  *
  * 用法（必须用客户端的 Electron 本体当解释器，并置 ELECTRON_RUN_AS_NODE=1）：
- *   <运行时> <本目录> check                          诊断：打印 keyId/长度/指纹等非敏感信息
+ *   <运行时> <本目录> check                          诊断：keyId/长度/指纹/profile 等非敏感信息
  *   <运行时> <本目录> request GET  /path             发 GET
  *   <运行时> <本目录> request POST /path '{"a":1}'   发 POST（第 5 个参数为请求体）
+ *   <运行时> <本目录> token                          门禁下输出 WBCRED 信封（schema=2），见 README「token 模式」
  * 运行时定位（5.12.3+ 顶层 WorkBuddy.exe 只是启动器，不接受跑脚本）：
  *   Windows  versions/<x.y.z>/WorkBuddy-app.exe；macOS /Applications/.../MacOS/WorkBuddy
  *   推荐直接用同目录 wb_oracle_client.py 的 find_exe()/request()，无需手写路径。
  *
- * 环境变量：WB_API_BASE  基址，默认 https://copilot.tencent.com
+ * 环境变量：WB_API_BASE          基址，默认 https://copilot.tencent.com
+ *           WB_ORACLE_ALLOW_TOKEN 仅取字面 "1" 时放行 token 模式（其余任何值都拒绝）
  *
- * stdout 契约：含一行 `HTTP <status>`，其后为接口原始 body（status 之后全部内容）。
- * 退出码：0 = 已发出请求（HTTP 非 2xx 也照常打印 body，业务错误看 body 的 code/msg）
- *         3 = 取用凭证或环境错误，细节在 stderr（调用方据此提示重新登录）
+ * stdout 契约：request 模式含一行 `HTTP <status>`，其后为接口原始 body（status 之后全部内容）；
+ *             token 模式为单行 `WBCRED <json>`（schema=2，调用方不认识 schema 必须硬失败）；
+ *             check 模式为单行 JSON 诊断（不含凭证）。
+ * 退出码：0 = 成功（HTTP 非 2xx 也照常打印 body，业务错误看 body 的 code/msg）
+ *         3 = 取用凭证、门禁未开启或环境错误，细节在 stderr（调用方据此提示重新登录）
  *
  * 登录态文件读取失败会重试 4 次 × 0.8 s：客户端刷新 token 时会整体重写该文件，
  * 撞上写入中途会读到半截 JSON。
@@ -124,11 +132,77 @@ function loadCredential() {
     die("accessToken 读取失败（保护钥不匹配，可能客户端已升级）");
   }
   if (!token) die("accessToken 为空，请重新登录 WorkBuddy 客户端");
-  return { token, uid: (auth.account || {}).uid || "", protectorKeyId: keyIdOf(protectorKey) };
+  // expiresAt 与客户端写入口径一致（毫秒 epoch）；缺失或非法时为 null，调用方必须视为「不可缓存」
+  const expiresAt = typeof (auth.auth || {}).expiresAt === "number" ? auth.auth.expiresAt : null;
+  return { token, uid: (auth.account || {}).uid || "", expiresAt,
+           protectorKeyId: keyIdOf(protectorKey), profile: detectProfile(process.execPath) };
+}
+
+/**
+ * profile 探测（全非敏感：仅版本号与本机路径）。
+ * cli 包两个落点：版本化布局在 <exeDir>/resources/app.asar.unpacked/cli，
+ * 快照/开发布局直接在 exe 同级；命中第一个含 package.json 的为准。
+ */
+function detectProfile(exePath) {
+  const exeDir = path.dirname(exePath);
+  const candidates = [
+    path.join(exeDir, "resources", "app.asar.unpacked", "cli"),
+    exeDir,
+  ];
+  let cliPkgDir = null, cliVersion = null, deploymentType = null;
+  for (const dir of candidates) {
+    let pkg;
+    try {
+      pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+    } catch { continue; }
+    cliPkgDir = dir;
+    cliVersion = typeof pkg.version === "string" ? pkg.version : null;
+    try {
+      deploymentType = JSON.parse(fs.readFileSync(path.join(dir, "product.json"), "utf8")).deploymentType || null;
+    } catch { /* 无 product.json 不致命 */ }
+    break;
+  }
+  // appVersion：优先 install-manifest.json，其次 versions/<x.y.z> 目录名
+  let appVersion = null;
+  try {
+    appVersion = JSON.parse(fs.readFileSync(path.join(exeDir, "install-manifest.json"), "utf8")).appVersion || null;
+  } catch { /* 回退目录名 */ }
+  if (!appVersion) {
+    const m = path.basename(exeDir).match(/^(\d+\.\d+\.\d+)/);
+    if (m) appVersion = m[1];
+  }
+  return { appVersion, cliVersion, deploymentType, cliPkgDir, exePath };
+}
+
+/** WBCRED 信封（schema=2）。加字段必须递增 schema；调用方对陌生 schema 硬失败。 */
+const ENVELOPE_SCHEMA = 2;
+function buildEnvelope(cred) {
+  return JSON.stringify({
+    schema: ENVELOPE_SCHEMA,
+    ok: true,
+    token: cred.token,
+    expiresAt: cred.expiresAt == null ? null : cred.expiresAt,
+    uid: cred.uid,
+    profile: cred.profile,
+  });
 }
 
 async function main() {
   const mode = process.argv[2] || "check";
+
+  // token 模式先验门禁再取凭证：未显式声明时不开 Electron、不读登录态，直接拒绝。
+  // 门禁即「调用方显式指定」：谁设置环境变量并发起调用，谁负责保管拿到的 token。
+  if (mode === "token") {
+    if (process.env.WB_ORACLE_ALLOW_TOKEN !== "1") {
+      die("token 模式未开启：需 WB_ORACLE_ALLOW_TOKEN=1 且显式调用 token 子命令（仅限本机可信进程，勿持久化该变量）");
+    }
+    const cred = loadCredential();
+    process.stdout.write("WBCRED " + buildEnvelope(cred) + "\n");
+    return;
+  }
+
+  if (mode !== "check" && mode !== "request") die("未知模式: " + mode);
+
   const cred = loadCredential();
 
   if (mode === "check") {
@@ -137,7 +211,8 @@ async function main() {
       protectorKeyId: cred.protectorKeyId,
       tokenLength: cred.token.length,
       tokenFingerprint: crypto.createHash("sha256").update(cred.token).digest("hex").slice(0, 8),
-      uidTail: cred.uid.slice(-6)
+      uidTail: cred.uid.slice(-6),
+      profile: cred.profile,
     }) + "\n");
     return;
   }
@@ -166,4 +241,8 @@ async function main() {
   die("未知模式: " + mode);
 }
 
-main().catch((e) => die(e && e.stack ? e.stack : String(e)));
+// 供离线测试复用纯函数（detectProfile / buildEnvelope）；直接执行时才跑 main
+if (require.main === module) {
+  main().catch((e) => die(e && e.stack ? e.stack : String(e)));
+}
+module.exports = { ENVELOPE_SCHEMA, detectProfile, buildEnvelope };
