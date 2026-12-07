@@ -203,11 +203,12 @@ class TestProfileDetection(unittest.TestCase):
                       json.dumps({"deploymentType": deployment}))
 
     def test_primary_cli_location(self):
-        """落点 1：<exeDir>/resources/app.asar.unpacked/cli（版本化布局）。"""
+        """落点 1：<exeDir>/resources/app.asar.unpacked/cli（版本化布局）；
+        install-manifest.json 在 resources/ 下（网关实测订正）。"""
         with tempfile.TemporaryDirectory() as tmp:
             exe = self._mk(tmp, "WorkBuddy-app.exe", "")
             self._mk_cli_pkg(os.path.join(tmp, "resources", "app.asar.unpacked", "cli"))
-            self._mk_file(os.path.join(tmp, "install-manifest.json"),
+            self._mk_file(os.path.join(tmp, "resources", "install-manifest.json"),
                           json.dumps({"appVersion": "5.12.3"}))
             got = self._node_json("m.detectProfile(process.argv[2])", exe)
             self.assertEqual(got["appVersion"], "5.12.3")

@@ -130,7 +130,10 @@ def request(method, path, body=None, here=None, timeout=60):
     env = os.environ.copy()
     env["ELECTRON_RUN_AS_NODE"] = "1"
     try:
+        # 显式 utf-8 + replace：中文 Windows 的 locale 是 GBK，裸 text=True 会在
+        # oracle 输出含非 ASCII 时抛 UnicodeDecodeError（12-03 事故形态）
         proc = subprocess.run(args, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace",
                               timeout=timeout, env=env)
     except (OSError, subprocess.SubprocessError) as e:
         raise OracleError("调用 oracle 失败: {}".format(e))

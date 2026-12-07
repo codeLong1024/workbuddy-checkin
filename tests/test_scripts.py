@@ -183,6 +183,43 @@ class TestFindExe(unittest.TestCase):
                 AUTH.request("GET", "/x", here=tmp)
 
 
+class TestRequestEncoding(unittest.TestCase):
+    """request() 必须显式 encoding="utf-8", errors="replace"：
+    中文 Windows locale 是 GBK，裸 text=True 会在 oracle 输出含非 ASCII 时
+    抛 UnicodeDecodeError（12-03 事故形态）。"""
+
+    def test_subprocess_kwargs_and_passthrough(self):
+        saved_env = os.environ.pop("WB_ORACLE_DIR", None)   # find_dir 对无效 env 明确失败，先清掉
+        try:
+            self._run_request()
+        finally:
+            if saved_env is not None:
+                os.environ["WB_ORACLE_DIR"] = saved_env
+
+    def _run_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "wb_oracle"), exist_ok=True)
+            open(os.path.join(tmp, "wb_oracle", "main.js"), "w").close()
+            orig_run, orig_exe = AUTH.subprocess.run, AUTH.find_exe
+            captured = {}
+
+            def fake_run(args, **kw):
+                captured.update(kw)
+                return subprocess.CompletedProcess(args, 0,
+                                                   stdout="HTTP 200\n{}", stderr="")
+
+            AUTH.subprocess.run = fake_run
+            AUTH.find_exe = lambda base=None: "fake-exe"
+            try:
+                code, body = AUTH.request("GET", "/x", here=tmp)
+            finally:
+                AUTH.subprocess.run, AUTH.find_exe = orig_run, orig_exe
+        self.assertEqual((code, body), (200, {}))
+        self.assertEqual(captured.get("encoding"), "utf-8")
+        self.assertEqual(captured.get("errors"), "replace")
+        self.assertEqual(captured.get("env", {}).get("ELECTRON_RUN_AS_NODE"), "1")
+
+
 class TestCliGuards(unittest.TestCase):
     """缺客户端/缺共享层时必须给明确退出码 2，而不是抛 traceback（那会变成退出码 1）。"""
 

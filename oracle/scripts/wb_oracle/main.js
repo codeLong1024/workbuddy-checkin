@@ -162,10 +162,11 @@ function detectProfile(exePath) {
     } catch { /* 无 product.json 不致命 */ }
     break;
   }
-  // appVersion：优先 install-manifest.json，其次 versions/<x.y.z> 目录名
+  // appVersion：优先 resources/install-manifest.json，其次 versions/<x.y.z> 目录名
   let appVersion = null;
   try {
-    appVersion = JSON.parse(fs.readFileSync(path.join(exeDir, "install-manifest.json"), "utf8")).appVersion || null;
+    appVersion = JSON.parse(fs.readFileSync(
+      path.join(exeDir, "resources", "install-manifest.json"), "utf8")).appVersion || null;
   } catch { /* 回退目录名 */ }
   if (!appVersion) {
     const m = path.basename(exeDir).match(/^(\d+\.\d+\.\d+)/);
