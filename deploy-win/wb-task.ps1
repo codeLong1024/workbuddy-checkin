@@ -26,8 +26,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$Py     = 'C:\Users\Administrator\.workbuddy\binaries\python\versions\3.13.12\python.exe'
-$Root   = 'C:\Users\Administrator\.workbuddy\scripts'
+$Home_  = if ($env:USERPROFILE) { $env:USERPROFILE } else { 'C:\Users\Administrator' }
+$Py     = Join-Path $Home_ '.workbuddy\binaries\python\versions\3.13.12\python.exe'
+$Root   = Join-Path $Home_ '.workbuddy\scripts'
 $LogDir = Join-Path $Root 'logs'
 
 switch ($Task) {
