@@ -19,6 +19,10 @@ WorkBuddy / 腾讯 copilot 每日打卡积分全家桶 —— 读本机客户端
 
 **把本仓库链接丢给 AI，说"安装签到"或"安装派猫旅行"，AI 按对应模块 README 自动完成下载 + 创建自动化**（会交互确认触发时间，默认：签到 09:10 / 派猫 08:00）。
 
+> **调度方式（AI 安装时先跟用户确认，二选一）**
+> - **AI 助手自动化**（默认）：AI 在助手内创建定时任务，依赖 AI 助手/客户端常驻，无需管理员权限。
+> - **Windows 计划任务**：用户提到 **「win 任务 / Windows 计划任务 / 任务计划程序 / 不依赖 AI 或客户端常驻 / 睡眠错过要补跑 / 换机迁移」** 任一诉求时采用——**业务层照装**（oracle + checkin + travel 照模块 README 完成），但**跳过"创建自动化"步骤**，改执行 [`deploy-win/install-tasks.ps1`](deploy-win/README.md)（隐藏执行器 + 3 个计划任务，派出后动态定时领奖，`StartWhenAvailable` 睡眠补跑；幂等可重复执行，详见 deploy-win/README.md）。两种方式互斥：部署计划任务后应把已建的 AI 自动化停用。
+
 > **先装 oracle**：2026-09 起客户端把 `accessToken` 改为 at-rest 信封存储，脚本不再读明文 token，请求统一经 oracle 代发。缺它两个模块都跑不起来。
 
 ```

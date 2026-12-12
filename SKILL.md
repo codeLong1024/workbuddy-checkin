@@ -23,3 +23,5 @@ python ~/.workbuddy/scripts/checkin/checkin.py --force   # 强制签到（依赖
 ## 未安装（部署）
 
 仓库：`https://github.com/codeLong1024/workbuddy-checkin`——按 `checkin/README.md` 的「AI 一键安装」节执行复制脚本 + 创建每日自动化。全部细节见 README。
+
+调度方式：默认创建 AI 助手自动化；若用户要求 Windows 计划任务（win 任务 / 任务计划程序 / 不依赖 AI 或客户端常驻 / 睡眠补跑 / 换机迁移），业务层照装但跳过"创建自动化"，改按仓库 `deploy-win/README.md` 执行 `install-tasks.ps1`，并停用已建的 AI 自动化。

@@ -26,6 +26,8 @@ WorkBuddy 成长空间「派猫旅行」：每日派出暴富喵去旅行（1-4 
    - prompt：见下方「任务 B prompt 模板」——该任务是**常驻复用锚点**，每日由任务 A update 激活（改 scheduledAt=当天领奖时间），永不新建
 6. **汇报**：脚本安装位置 + 任务 A/B 的 ID 与触发机制
 
+> **调度方式**：第 3-6 步默认走 AI 助手自动化。若用户要求 **Windows 计划任务**（提到 win 任务 / 任务计划程序 / 不依赖 AI 常驻 / 睡眠补跑 / 换机迁移等），跳过第 3-6 步，改按 [`../deploy-win/README.md`](../deploy-win/README.md) 部署——`travel_auto.py depart/claim` 是计划任务专用入口，派出后用 `Set-ScheduledTask` 动态改写领奖触发时间，等价于任务 A/B 的自动化机制且无 LLM 参与；部署后把已建的 AI 自动化停用。
+
 > Windows 下 `~` = `C:\Users\<你的用户名>`；`<仓库路径>` 为 clone 后的本地路径。
 
 ## 任务 A prompt 模板（每日派猫旅行，recurring，复用激活模式）
