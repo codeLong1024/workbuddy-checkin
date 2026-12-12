@@ -15,6 +15,7 @@ WorkBuddy / 腾讯 copilot 每日打卡积分全家桶 —— 读本机客户端
 | **oracle** 登录态代理 | checkin / travel 的**共同依赖**（含共享鉴权底层 `wb_oracle_client.py`：客户端定位 + 代发 + 契约解析，客户端布局变更只改这一处） | `~/.workbuddy/scripts/wb_oracle/` | [oracle/README.md](oracle/README.md) |
 | **checkin** 每日签到 | 积分签到（幂等，今日已签跳过） | `~/.workbuddy/scripts/checkin/` | [checkin/README.md](checkin/README.md) |
 | **travel** 派猫旅行 | 派出暴富喵旅行 + 到点自动领奖 | `~/.workbuddy/scripts/travel/` | [travel/README.md](travel/README.md) |
+| **deploy-win** Windows 计划任务调度层（可选） | 不依赖客户端/AI 常驻调度：隐藏执行器 + 3 个计划任务 + 派出后动态定时领奖 | `deploy-win/`（部署到运行时目录） | [deploy-win/README.md](deploy-win/README.md) |
 
 **把本仓库链接丢给 AI，说"安装签到"或"安装派猫旅行"，AI 按对应模块 README 自动完成下载 + 创建自动化**（会交互确认触发时间，默认：签到 09:10 / 派猫 08:00）。
 
@@ -22,11 +23,12 @@ WorkBuddy / 腾讯 copilot 每日打卡积分全家桶 —— 读本机客户端
 
 ```
 .
-├── oracle/    登录态代理（存储格式见 docs/at-rest-format.md）
-├── checkin/   每日签到
-├── travel/    派猫旅行
-├── docs/      登录态存储格式说明（仅维护时读）
-└── tests/     离线测试
+├── oracle/      登录态代理（存储格式见 docs/at-rest-format.md）
+├── checkin/     每日签到
+├── travel/      派猫旅行
+├── deploy-win/  Windows 计划任务调度层（可选，替代 AI/客户端常驻调度）
+├── docs/        登录态存储格式说明（仅维护时读）
+└── tests/       离线测试
 ```
 
 模块设计：**自包含**（独立目录 + 独立 README，AI 只读该模块即可安装）、**零耦合**（脚本落 `~/.workbuddy/scripts/<模块名>/`，卸载 A 不影响 B；oracle 是两者共同依赖，除外）、**统一安装**（自用脚本分发，skill 仅 checkin 保留触发壳）。
