@@ -113,9 +113,14 @@ def cmd_depart(travel):
     if state == "traveling":
         # 已在外：不动接口，只把领奖时间校准到这次航班的到达时间（自愈用）
         if arrive:
-            set_claim_time(arrive + CLAIM_DELAY)
+            return 0 if set_claim_time(arrive + CLAIM_DELAY) else 1
         print("旅行中，无需派出")
         return 0
+    if state == "arrived":
+        # 上次漏领（如机器关机错过了 claim）：先补领这一程，再落到下面派新一程
+        r = cmd_claim(travel)
+        if r != 0:
+            print("[warn] 补领未成功(exit={})，仍尝试派出".format(r))
     if limit:
         print("今日派猫次数已用完，跳过")
         return 0
@@ -148,8 +153,11 @@ def cmd_depart(travel):
         # 兜底：回查 status 拿权威到达时间
         arrive = int(status_of(travel).get("arrive_at") or 0)
     if arrive:
-        set_claim_time(arrive + CLAIM_DELAY)
-    return 0
+        # 定时失败必须让 depart 失败（wb-task 会记日志并重试），否则 claim 停在
+        # 2030 占位，当天这趟旅行没人领奖——最阴性的部分失败
+        return 0 if set_claim_time(arrive + CLAIM_DELAY) else 1
+    print("[warn] 派出成功但拿不到到达时间，领奖任务未定时")
+    return 1
 
 
 def cmd_claim(travel):
@@ -180,6 +188,14 @@ def cmd_claim(travel):
         set_claim_time(None)
         # 信件内容（rd["letter"]）只是展示文案，日志只需留下"成功 + 多少积分"
         print("领奖成功 +{} 积分".format(rd.get("reward_credit", rd.get("credit", 0))))
+        return 0
+
+    # 403 no unclaimed travel = 当前无可领（已领完/未派出），不是故障：
+    # 推到远期占位等次日 depart 重排。若不特判，放弃条件依赖 arrive，而 idle
+    # 状态 arrive=0 恒假，任务会每 10 分钟空转 403 直到次日。
+    if code == 403:
+        set_claim_time(None)
+        print("无可领: {}".format(resp.get("msg")))
         return 0
 
     # 没领到：能重试就往后挪 10 分钟，超过时限就收手（次日 depart 会重排）
