@@ -412,7 +412,12 @@ class TestOracleIntegration(unittest.TestCase):
     ORACLE = ORACLE_DIR
 
     def setUp(self):
-        exe = _client_exe()
+        # find_exe 在无客户端环境下抛 OracleLayoutError（08b7ccf 起不再返回
+        # None）：CI/无客户端机器属预期场景，跳过而非报错
+        try:
+            exe = _client_exe()
+        except AUTH.OracleLayoutError as e:
+            self.skipTest("未安装/未定位到 WorkBuddy 客户端: {}".format(str(e)[:160]))
         if not exe:
             self.skipTest("未安装 WorkBuddy 客户端")
         self.exe = exe
