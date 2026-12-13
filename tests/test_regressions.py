@@ -69,6 +69,32 @@ class TestInstallTasksRunnerPath(unittest.TestCase):
         self.assertNotIn('-File `"$Runner`"', self.src)
 
 
+class TestInstallTasksSyncsSharedLayer(unittest.TestCase):
+    """部署器必须同步 oracle 共享层，否则「新业务脚本 + 旧共享层」在运行时抛 AttributeError。
+
+    历史实现只同步 runner/travel_auto/travel/checkin 四项，漏了 wb_oracle 目录。
+    checkin 与 travel 都依赖共享层符号（exit_code_for、OracleTransportError），
+    这类错配不会在部署时暴露，只在计划任务真正跑起来的那一次炸，且当天积分静默丢失。
+    """
+
+    def setUp(self):
+        with open(os.path.join(ROOT, "deploy-win", "install-tasks.ps1"),
+                  encoding="utf-8-sig") as f:
+            self.src = f.read()
+
+    def test_oracle_files_are_in_sync_jobs(self):
+        for name in ("wb_oracle_client.py", "main.js", "package.json"):
+            with self.subTest(file=name):
+                self.assertIn("'{0}')".format(name), self.src,
+                              "oracle/{0} 未纳入同步清单".format(name))
+
+    def test_oracle_sync_targets_runtime_root(self):
+        self.assertIn("$OracleDst = Join-Path $RuntimeRoot 'wb_oracle'", self.src)
+
+    def test_stale_bytecode_is_cleared(self):
+        self.assertIn("__pycache__", self.src)
+
+
 class TestClaimReschedulesOnOracleError(unittest.TestCase):
     """修复 5：领奖任务触发后遇 oracle 错误，必须重排，不能静默停在过去时间。"""
 

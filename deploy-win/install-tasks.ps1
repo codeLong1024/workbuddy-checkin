@@ -37,11 +37,19 @@ if (-not (Test-Path $RuntimeRoot)) {
 }
 
 # ---- 文件同步（运行时布局 = 仓库 scripts 布局）----
+# oracle 共享层必须在同步清单里：checkin/travel 与它同版本演进（exit_code_for、
+# OracleTransportError 等符号只在同批次版本里存在）。漏同步会让「新业务脚本 +
+# 旧共享层」组合在运行时抛 AttributeError —— 而且只在被调用的那一次才炸。
+$OracleSrc = Join-Path $Repo 'oracle\scripts\wb_oracle'
+$OracleDst = Join-Path $RuntimeRoot 'wb_oracle'
 $jobs = @(
   @{ Src = $Runner;                                        Dst = $RunnerDst },
   @{ Src = (Join-Path $Deploy 'travel_auto.py');           Dst = (Join-Path $RuntimeRoot 'travel\travel_auto.py') },
   @{ Src = (Join-Path $Repo 'travel\scripts\travel.py');   Dst = (Join-Path $RuntimeRoot 'travel\travel.py') },
-  @{ Src = (Join-Path $Repo 'checkin\scripts\checkin.py'); Dst = (Join-Path $RuntimeRoot 'checkin\checkin.py') }
+  @{ Src = (Join-Path $Repo 'checkin\scripts\checkin.py'); Dst = (Join-Path $RuntimeRoot 'checkin\checkin.py') },
+  @{ Src = (Join-Path $OracleSrc 'wb_oracle_client.py');   Dst = (Join-Path $OracleDst 'wb_oracle_client.py') },
+  @{ Src = (Join-Path $OracleSrc 'main.js');               Dst = (Join-Path $OracleDst 'main.js') },
+  @{ Src = (Join-Path $OracleSrc 'package.json');          Dst = (Join-Path $OracleDst 'package.json') }
 )
 foreach ($j in $jobs) {
   $dir = Split-Path -Parent $j.Dst
@@ -53,6 +61,12 @@ foreach ($j in $jobs) {
   } elseif ($exists) {
     Write-Host ("跳过(运行时较新): {0}（-Force 强制覆盖）" -f $j.Dst)
   }
+}
+
+# 清掉共享层旧字节码：源文件已换版本，避免残留 pyc 与源码版本错配
+if (Test-Path (Join-Path $OracleDst '__pycache__')) {
+  Remove-Item (Join-Path $OracleDst '__pycache__') -Recurse -Force
+  Write-Host "清理: $OracleDst\__pycache__"
 }
 
 # python 不在部署期探测/固化：wb-task.ps1 运行时读 versions\current 指针动态
