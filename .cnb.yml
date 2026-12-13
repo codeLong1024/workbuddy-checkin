@@ -1,0 +1,24 @@
+# .cnb.yml —— 离线测试流水线（push / PR 触发）
+#
+# 测试套件为纯离线（mock 登录态与接口），不需要 WorkBuddy 客户端；
+# 依赖真实客户端/浏览器的用例自带 skip 逻辑，CI 环境自动跳过。
+# nodejs 用于 test_token_mode 的 JS 用例与 main.js 语法检查，装不上时
+# 相应用例自动跳过（shutil.which("node") 判空）。
+#
+# 手动触发：cnb build start-build --repo codeLong1024/workbuddy-checkin --event api_trigger
+
+main:
+  push: &test
+    - docker:
+        image: python:3.13-slim
+      stages:
+        - name: unittest
+          script: |
+            set -eu
+            apt-get update -qq && apt-get install -y -qq --no-install-recommends nodejs \
+              || echo "WARN: nodejs 安装失败，JS 用例将跳过"
+            node -v || true
+            python -V
+            python -m unittest discover -s tests -v
+  pull_request: *test
+  api_trigger: *test
