@@ -11,8 +11,14 @@
 4. 解析 oracle stdout 契约：`HTTP <status>` 行 + 其后的原始 body。
 
 异常：
-    OracleError        环境/登录态不可用，调用方一般映射为退出码 2（提示重登）
-    OracleOutputError  （OracleError 子类）进程跑通但 stdout 无 `HTTP <status>` 行
+    OracleError          环境/登录态不可用，调用方一般映射为退出码 2（提示重登）
+    OracleOutputError    （子类）进程跑通但 stdout 无 `HTTP <status>` 行
+    OracleTransportError （子类）子进程起不来/超时，或 oracle 侧 fetch 抛错
+                         —— 瞬态、可重试，与登录态无关，调用方不要提示重登
+    OracleLayoutError    （子类）客户端运行时定位/探测失败 —— 与登录态无关
+
+退出码口径由本模块的 exit_code_for() 单点决定（checkin / travel / travel_auto 共用），
+不要在各 CLI 里各自硬编码。
 """
 
 import json
@@ -27,6 +33,38 @@ class OracleError(RuntimeError):
 
 class OracleOutputError(OracleError):
     """oracle 进程正常结束但输出不符合 `HTTP <status>` 契约。"""
+
+
+class OracleTransportError(OracleError):
+    """传输层失败：子进程起不来/超时，或 oracle 侧 fetch 抛错（退出码 4）。
+
+    瞬态错误，重试有意义；把它当「登录态失效」会让调用方既不去重试、
+    又误导用户去重新登录。
+    """
+
+
+# CLI 退出码口径（checkin / travel / travel_auto 共用，别再各自硬编码）：
+#   0 = 成功/无事可做
+#   1 = 业务失败或环境类错误（布局/传输/契约）—— 重登无用，重跑可能自愈，
+#       调度层照常重试
+#   2 = 登录态缺失/失效 —— 提示重登，重试无意义
+EXIT_LOGIN = 2
+EXIT_ENV = 1
+
+# oracle 进程传输层失败的退出码，与 main.js 的 EXIT_NET 对齐
+EXIT_TRANSPORT = 4
+
+
+def exit_code_for(exc):
+    """异常 -> CLI 退出码（跨模块单点口径）。
+
+    环境/布局/传输/契约错误返回 1，让调度层照常重试；只有真正的登录态
+    错误才返回 2（提示重登）。历史实现一律返回 2，导致客户端升级换布局时
+    提示「请重新登录」，而调度层判定 2 不重试 —— 当天任务直接放弃。
+    """
+    if isinstance(exc, (OracleLayoutError, OracleTransportError, OracleOutputError)):
+        return EXIT_ENV
+    return EXIT_LOGIN
 
 
 def _default_base():
@@ -216,7 +254,11 @@ def request(method, path, body=None, here=None, timeout=60):
                               encoding="utf-8", errors="replace",
                               timeout=timeout, env=env)
     except (OSError, subprocess.SubprocessError) as e:
-        raise OracleError("调用 oracle 失败: {}".format(e))
+        # 起不来/超时都属瞬态，单独归类，调用方据此决定重试而不是提示重登
+        raise OracleTransportError("调用 oracle 失败: {}".format(e))
+    if proc.returncode == EXIT_TRANSPORT:
+        raise OracleTransportError((proc.stderr or "").strip()
+                                   or "oracle 网络请求失败（可重试）")
     if proc.returncode != 0:
         raise OracleError((proc.stderr or "").strip()
                           or "登录态不可用，请重新登录 WorkBuddy 客户端")

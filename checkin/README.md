@@ -12,13 +12,13 @@ WorkBuddy「Buddy 加油站」每日积分自动签到：读客户端登录态�
 1. **检查是否已安装**：`ls ~/.workbuddy/scripts/checkin/checkin.py`
    - 已存在 → 跳过复制；不存在 → `mkdir -p ~/.workbuddy/scripts/checkin && cp <仓库路径>/checkin/scripts/checkin.py ~/.workbuddy/scripts/checkin/`
 2. **验证脚本**：`python ~/.workbuddy/scripts/checkin/checkin.py --dry-run`
-   - 输出含"活动:"为成功；退出码 2 → 提示用户重新登录 WorkBuddy 客户端后重试
+   - 输出含"活动:"为成功；退出码 2 → 提示用户重新登录 WorkBuddy 客户端后重试；退出码 1 → 看输出（多为客户端布局变化或 oracle 未装），修环境后重跑，**不要**让用户去重登
 3. **交互确认签到时间**：问用户"每天几点自动签到？"（默认 `09:10`）
 4. **创建每日签到自动化**（automation_update）：
    - name: `WorkBuddy 每日自动签到`
    - scheduleType: `recurring`，rrule: `FREQ=DAILY;BYHOUR=<确认的小时>;BYMINUTE=<确认的分钟>`
    - prompt: `运行签到脚本 <实际绝对路径>/checkin.py 完成每日签到，将输出（活动状态/积分/连续天数）简要汇报给用户；若退出码为 2（登录态失效），提示用户重新登录 WorkBuddy 客户端。`
-   - 若平台支持指定执行模型，选低成本模型（如混元轻量版 hy3）
+   - 模型：**不写死 modelId**（写死具体模型会随客户端版本过期），由执行方按当前可用模型自主选择最低成本档
 5. **汇报**：脚本安装位置 + 验证结果 + 自动化任务 ID
 
 > **调度方式**：第 3-4 步默认走 AI 助手自动化。若用户要求 **Windows 计划任务**（提到 win 任务 / 任务计划程序 / 不依赖 AI 常驻 / 睡眠补跑 / 换机迁移等），跳过第 3-4 步，改按 [`../deploy-win/README.md`](../deploy-win/README.md) 部署（一次性接管签到与旅行的调度），并把已建的 AI 自动化停用。
@@ -51,8 +51,8 @@ python checkin.py --force   # 强制签到（忽略今日已签，依赖服务�
 | 码 | 含义 | 处理 |
 |----|------|------|
 | 0 | 签到成功 / 今日已签 | 无需处理 |
-| 1 | 业务失败（接口错误、网络重试耗尽） | 查看输出，可重跑 |
-| 2 | 登录态缺失/失效（含缺 oracle、未登录客户端） | 重新登录 WorkBuddy 客户端 |
+| 1 | 业务失败或环境错误（接口错误、重试耗尽、客户端布局/传输/契约异常、缺 oracle 通道） | 查看输出，可重跑（重登无用） |
+| 2 | 登录态缺失/失效（未登录客户端 / token 失效） | 重新登录 WorkBuddy 客户端 |
 
 ## 接口与机制
 
@@ -60,7 +60,7 @@ python checkin.py --force   # 强制签到（忽略今日已签，依赖服务�
 - **查询接口**：`POST copilot.tencent.com/v2/billing/meter/checkin-activity-status`（返回 `streak_days` / `today_credit` / `total_credits`）
 - **签到接口**：`POST copilot.tencent.com/v2/billing/meter/daily-checkin`（幂等，已签返回 `code=10001`；成功报文含 `credit`（本次积分）/ `streak_days`，**不含总积分**——脚本本地累加：签到前 `total_credits` + 本次 `credit`，省去二次查询）
 - 请求体为空 `{}`；`/v2` 前缀为客户端实际调用路径（实测确认）
-- **幂等判定**：业务码 `10001`、HTTP 400 且无业务码、非 2xx 且 msg 含「已签」都算「今日已签」（退出码 0）；2xx 不参与 msg 兜底，避免把正常报文误吞成幂等
+- **幂等判定**：业务码 `10001`，或（无业务码时）HTTP 非 2xx 且 msg 含「已签」类文案，算「今日已签」（退出码 0）；**400 但没有任何文案（含网关回的 HTML 400）按失败上报**，2xx 不参与 msg 兜底，避免把正常报文或网关错误误吞成幂等
 - ⚠️ `/billing/meter/checkin-status`（无 `-activity-`）是已废弃接口（仍返回 HTTP 200 但 `active=false`），请勿使用
 
 ## 故障排查

@@ -28,6 +28,9 @@ $ErrorActionPreference = 'Stop'
 $Deploy = $PSScriptRoot
 $Repo   = Split-Path -Parent $Deploy
 $Runner = Join-Path $Deploy 'wb-task.ps1'
+# 注册时必须指向运行时副本：执行器被复制到 $RuntimeRoot\runner\，若注册成仓库
+# 路径，clone 一被移动/删除（换机迁移、临时目录 clone）任务就静默不跑且零日志。
+$RunnerDst = Join-Path $RuntimeRoot 'runner\wb-task.ps1'
 if (-not (Test-Path $Runner)) { throw "执行器不存在: $Runner" }
 if (-not (Test-Path $RuntimeRoot)) {
   throw "运行时目录不存在: $RuntimeRoot（先按主 README 安装 oracle/checkin/travel）"
@@ -35,7 +38,7 @@ if (-not (Test-Path $RuntimeRoot)) {
 
 # ---- 文件同步（运行时布局 = 仓库 scripts 布局）----
 $jobs = @(
-  @{ Src = $Runner;                                        Dst = (Join-Path $RuntimeRoot 'runner\wb-task.ps1') },
+  @{ Src = $Runner;                                        Dst = $RunnerDst },
   @{ Src = (Join-Path $Deploy 'travel_auto.py');           Dst = (Join-Path $RuntimeRoot 'travel\travel_auto.py') },
   @{ Src = (Join-Path $Repo 'travel\scripts\travel.py');   Dst = (Join-Path $RuntimeRoot 'travel\travel.py') },
   @{ Src = (Join-Path $Repo 'checkin\scripts\checkin.py'); Dst = (Join-Path $RuntimeRoot 'checkin\checkin.py') }
@@ -69,7 +72,7 @@ function Ensure-Task {
   param([string]$Name, [object]$Trigger, [string]$Kind)
   $action = New-ScheduledTaskAction -Execute $psExe `
     -Argument ("-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden " +
-               "-File `"$Runner`" -Task $Kind") -WorkingDirectory $workdir
+               "-File `"$RunnerDst`" -Task $Kind") -WorkingDirectory $workdir
   $existing = Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue
   if ($existing) {
     Set-ScheduledTask -TaskName $Name -Action $action -Trigger $Trigger `

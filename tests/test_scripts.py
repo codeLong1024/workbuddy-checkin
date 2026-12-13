@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -258,7 +259,12 @@ class TestRequestEncoding(unittest.TestCase):
 
 
 class TestCliGuards(unittest.TestCase):
-    """缺客户端/缺共享层时必须给明确退出码 2，而不是抛 traceback（那会变成退出码 1）。"""
+    """缺客户端/缺共享层属环境错误：退出码 1（可重试、不误导重登），
+    且必须打印明确原因、不得抛 traceback。
+
+    为什么不是 2：2 只表示登录态缺失/失效（提示重登、调度层不重试），
+    把布局问题映射成 2 会让当天任务被直接放弃且排障方向被带偏。
+    """
 
     def setUp(self):
         self._td = tempfile.TemporaryDirectory()
@@ -278,27 +284,28 @@ class TestCliGuards(unittest.TestCase):
 
     def test_travel_no_client(self):
         p = self._run("travel/scripts/travel.py", "status")
-        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("客户端运行时未落地", p.stdout)
         self.assertNotIn("Traceback", p.stderr)
 
     def test_checkin_no_client(self):
         p = self._run("checkin/scripts/checkin.py", "--dry-run")
-        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("客户端运行时未落地", p.stdout)
         self.assertNotIn("Traceback", p.stderr)
 
     def test_travel_no_shared_module(self):
-        """WB_ORACLE_DIR 指向空目录（无 wb_oracle_client.py）→ 退出码 2 + 指引，不崩。"""
+        """WB_ORACLE_DIR 指向空目录（无 wb_oracle_client.py）→ 退出码 1 + 指引，不崩。"""
         with tempfile.TemporaryDirectory() as tmp:
             p = self._run("travel/scripts/travel.py", "status", oracle=tmp)
-            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertIn("未找到 wb_oracle 目录", p.stdout)
             self.assertNotIn("Traceback", p.stderr)
 
     def test_checkin_no_shared_module(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = self._run("checkin/scripts/checkin.py", "--dry-run", oracle=tmp)
-            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
             self.assertNotIn("Traceback", p.stderr)
 
     def test_travel_unknown_command(self):
@@ -327,18 +334,22 @@ class TestAlreadyChecked(unittest.TestCase):
     """幂等判定表：只有明确属于「今日已签」的响应才算成功，真失败不得被吞成 exit 0。
 
     只测 checkin —— travel 没有这层语义。
-    实测来源：重复签到时服务端可能回业务码 10001，也可能直接回 HTTP 400（无业务码）。
+    实测来源：重复签到时服务端可能回业务码 10001，也可能回 HTTP 400 附带「已签」文案。
+    收紧点：400 但无任何线索（空 body、网关 HTML 400、参数错误）不再算幂等。
     """
 
     CASES = (
-        (200, {"code": 10001}, True),                      # 标准重复签到码
-        (200, {"code": 0, "data": {"credit": 100}}, False),  # 正常签到成功
-        (400, {}, True),                                   # 400 无业务码
+        (200, {"code": 10001}, True),                          # 标准重复签到码
+        (200, {"code": 0, "data": {"credit": 100}}, False),     # 正常签到成功
+        (400, {}, False),                                      # 400 无业务码无文案 = 真失败
         (400, {"msg": "already checked in"}, True),
-        (400, {"code": 40001, "msg": "参数错误"}, False),   # 400 但带业务码 = 真失败
-        (200, {"msg": "已签到"}, False),                    # 2xx 不参与 msg 兜底
+        (400, {"msg": "今日已签到，请勿重复"}, True),
+        (400, {"msg": "<html>400 Bad Request</html>"}, False),  # 网关 HTML 400 不再判「已签」
+        (400, {"code": 40001, "msg": "参数错误"}, False),        # 400 但带业务码 = 真失败
+        (200, {"msg": "已签到"}, False),                         # 2xx 不参与 msg 兜底
         (500, {"msg": "当日已签，请勿重复"}, True),
         (500, {"msg": "internal error"}, False),
+        (500, {"code": 50001, "msg": "当日已签"}, False),        # 带业务码却不认识 → 不猜
     )
 
     def test_cases(self):
@@ -370,7 +381,7 @@ class TestConsoleEncoding(unittest.TestCase):
                 self.assertEqual(sys.stdout.encoding, "utf-8")
 
     def test_ascii_console_no_crash(self):
-        """PYTHONIOENCODING=ascii 模拟窄编码：应正常落到退出码 2，而不是编码异常。"""
+        """PYTHONIOENCODING=ascii 模拟窄编码：应正常落到退出码 1（环境错误），而不是编码异常。"""
         for script, args in (("checkin/scripts/checkin.py", ["--dry-run"]),
                              ("travel/scripts/travel.py", ["status"])):
             with self.subTest(script=script):
@@ -378,7 +389,7 @@ class TestConsoleEncoding(unittest.TestCase):
                            PYTHONIOENCODING="ascii", WB_ORACLE_DIR=ORACLE_DIR)
                 p = subprocess.run([sys.executable, os.path.join(ROOT, script), *args],
                                    capture_output=True, env=env, timeout=120)
-                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
                 self.assertNotIn(b"UnicodeEncodeError", p.stderr)
                 self.assertNotIn(b"Traceback", p.stderr)
 
@@ -460,6 +471,131 @@ class TestOracleIntegration(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("状态:", p.stdout)
         self.assertNotIn("Traceback", p.stderr)
+
+
+class TestExitCodeFor(unittest.TestCase):
+    """退出码口径单点：环境类错误归 1（重登无用、可重试），只有登录态错误归 2。"""
+
+    def test_env_errors_map_to_1(self):
+        for exc in (AUTH.OracleLayoutError("x"), AUTH.OracleTransportError("x"),
+                    AUTH.OracleOutputError("x")):
+            with self.subTest(exc=type(exc).__name__):
+                self.assertEqual(AUTH.exit_code_for(exc), 1)
+
+    def test_login_error_maps_to_2(self):
+        self.assertEqual(AUTH.exit_code_for(AUTH.OracleError("登录态失效")), 2)
+
+    def test_subclasses_stay_oracle_errors(self):
+        """子类必须仍是 OracleError 子类：调用方的 except OracleError 才兜得住。"""
+        for cls in (AUTH.OracleLayoutError, AUTH.OracleTransportError, AUTH.OracleOutputError):
+            with self.subTest(cls=cls.__name__):
+                self.assertTrue(issubclass(cls, AUTH.OracleError))
+
+    def test_transport_exit_code_matches_main_js(self):
+        """oracle 进程退出码 4 = 传输层失败，JS 侧与 Python 侧口径必须一致。"""
+        with open(os.path.join(ORACLE_DIR, "main.js"), encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("const EXIT_NET = %d" % AUTH.EXIT_TRANSPORT, src)
+        self.assertIn('die("请求失败: " + e.message, EXIT_NET)', src)
+
+
+class TestCallRetry(unittest.TestCase):
+    """修复 2：重试只发生在传输层错误与 5xx 上；登录态/布局错误必须立刻上抛。
+
+    历史实现 `except OracleError: raise` 在 `except RuntimeError` 之前，而 oracle
+    层的超时/网络失败全是 OracleError —— 「网络异常重试」从未执行过。
+    """
+
+    def setUp(self):
+        self._orig_api = CHECKIN.api
+        self._orig_sleep = time.sleep
+        CHECKIN.time.sleep = lambda s: None          # 不真睡
+
+    def tearDown(self):
+        CHECKIN.api = self._orig_api
+        CHECKIN.time.sleep = self._orig_sleep
+
+    def _scripted(self, items):
+        seq = list(items)
+        seen = []
+
+        def fake(path):
+            item = seq.pop(0)
+            seen.append(item)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        CHECKIN.api = fake
+        return seen
+
+    def test_transport_error_is_retried(self):
+        seen = self._scripted([AUTH.OracleTransportError("探测超时"), (200, {"code": 0})])
+        self.assertEqual(CHECKIN.call("/x"), (200, {"code": 0}))
+        self.assertEqual(len(seen), 2)
+
+    def test_transport_error_gives_up_after_retries(self):
+        self._scripted([AUTH.OracleTransportError("超时")] * (CHECKIN.RETRIES + 1))
+        with self.assertRaises(AUTH.OracleTransportError):
+            CHECKIN.call("/x")
+
+    def test_login_error_not_retried(self):
+        seen = self._scripted([AUTH.OracleError("登录态不可用")] * 2)
+        with self.assertRaises(AUTH.OracleError):
+            CHECKIN.call("/x")
+        self.assertEqual(len(seen), 1)
+
+    def test_layout_error_not_retried(self):
+        seen = self._scripted([AUTH.OracleLayoutError("运行时未落地")] * 2)
+        with self.assertRaises(AUTH.OracleLayoutError):
+            CHECKIN.call("/x")
+        self.assertEqual(len(seen), 1)
+
+    def test_5xx_is_retried(self):
+        seen = self._scripted([(503, {}), (200, {"code": 0})])
+        self.assertEqual(CHECKIN.call("/x"), (200, {"code": 0}))
+        self.assertEqual(len(seen), 2)
+
+
+class TestTravelCallRaisesInsteadOfExit(unittest.TestCase):
+    """修复 5：travel.call() 只抛异常，不得 sys.exit。
+
+    importlib 复用它的 travel_auto 需要靠异常类型判断「是否要重排领奖任务」，
+    sys.exit 会被 `except SystemExit` 吞成普通返回码，绕过重排分支。
+    """
+
+    class _FakeAuth:
+        OracleError = AUTH.OracleError
+        OracleOutputError = AUTH.OracleOutputError
+        OracleLayoutError = AUTH.OracleLayoutError
+        OracleTransportError = AUTH.OracleTransportError
+
+        @staticmethod
+        def request(*a, **k):
+            raise AUTH.OracleError("登录态不可用，请重新登录 WorkBuddy 客户端")
+
+        @staticmethod
+        def exit_code_for(exc):
+            return AUTH.exit_code_for(exc)
+
+    def setUp(self):
+        self._orig = TRAVEL._auth
+        TRAVEL._auth = self._FakeAuth
+
+    def tearDown(self):
+        TRAVEL._auth = self._orig
+
+    def test_call_propagates(self):
+        with self.assertRaises(AUTH.OracleError):
+            TRAVEL.call("GET", "/x")
+
+    def test_main_maps_login_error_to_2(self):
+        saved = sys.argv
+        sys.argv = ["travel.py", "status"]
+        try:
+            self.assertEqual(TRAVEL.main(), 2)
+        finally:
+            sys.argv = saved
 
 
 if __name__ == "__main__":

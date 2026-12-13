@@ -11,7 +11,8 @@
 ```
 deploy-win/
 ├── wb-task.ps1        隐藏执行器：拉起 python（无黑窗口），失败就地重试，
-│                      退出码 1 重试 2 次（间隔 3 分钟）、2（登录态失效）不重试；
+│                      退出码 1（业务失败 + 客户端布局/传输类环境错误）重试 2 次
+│                      （间隔 3 分钟）、2（登录态失效，重试无意义）不重试；
 │                      日志「真干活或失败才记，静默 = 健康」，超 2MB 滚动
 ├── travel_auto.py     旅行任务入口：depart 派出 + claim 领奖 + 动态定时
 └── install-tasks.ps1  一键部署（幂等）
@@ -24,7 +25,7 @@ deploy-win/
 powershell -ExecutionPolicy Bypass -File deploy-win\install-tasks.ps1
 ```
 
-脚本会：同步执行器/入口到 `~\.workbuddy\scripts\` 对应位置（运行时文件比仓库新时跳过，`-Force` 强制覆盖）→ 自动探测客户端自带 python → 注册 3 个计划任务。
+脚本会：同步执行器/入口到 `~\.workbuddy\scripts\` 对应位置（运行时文件比仓库新时跳过，`-Force` 强制覆盖）→ 注册 3 个计划任务。**注册的 `-File` 指向运行时副本 `runner\wb-task.ps1`**，不依赖仓库 clone 是否还在原地（clone 移动/删除不影响已注册任务）。python 由 `wb-task.ps1` 运行时读 `versions\current` 指针解析，部署期不固化。
 
 ## 任务设计
 

@@ -78,6 +78,7 @@ code, body = auth.request("GET", "/activity/growth/buddy/travel/status")
 | stdout（check） | 单行 JSON 诊断，不含凭证 |
 | 退出码 0 | 成功（HTTP 非 2xx 也照常打印 body，业务错误看 body 的 `code` / `msg`） |
 | 退出码 3 | 取用凭证、门禁未开启或环境错误，细节在 stderr → 调用方据此提示重新登录 |
+| 退出码 4 | 传输层失败（fetch 抛错：断网/超时），细节在 stderr → 瞬态，调用方可重试，**不要**提示重登 |
 | `WB_API_BASE` | 换基址，默认 `https://copilot.tencent.com` |
 | `WB_ORACLE_ALLOW_TOKEN` | 仅字面 `"1"` 放行 token 模式；其余任何值都拒绝 |
 

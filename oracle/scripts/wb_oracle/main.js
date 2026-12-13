@@ -23,6 +23,7 @@
  *             check 模式为单行 JSON 诊断（不含凭证）。
  * 退出码：0 = 成功（HTTP 非 2xx 也照常打印 body，业务错误看 body 的 code/msg）
  *         3 = 取用凭证、门禁未开启或环境错误，细节在 stderr（调用方据此提示重新登录）
+ *         4 = 传输层失败（fetch 抛错：断网/超时），瞬态可重试——调用方不要据此提示重登
  *
  * 登录态文件读取失败会重试 4 次 × 0.8 s：客户端刷新 token 时会整体重写该文件，
  * 撞上写入中途会读到半截 JSON。
@@ -42,9 +43,12 @@ const AUTH_FILE = path.join(
 const READ_TRIES = 4;      // 读登录态文件的重试次数
 const READ_RETRY_MS = 800; // 每次间隔（客户端可能正在重写该文件）
 
-function die(msg) {
+const EXIT_CRED = 3;  // 取凭证/门禁/环境错误 -> 调用方提示重新登录
+const EXIT_NET = 4;   // fetch 抛错（断网/超时）-> 瞬态，调用方可安全重试
+
+function die(msg, code) {
   process.stderr.write("[wb_oracle] " + msg + "\n");
-  process.exit(3);
+  process.exit(code === undefined ? EXIT_CRED : code);
 }
 
 /** 同步 sleep（Node 无 sleepSync，靠 Atomics.wait 阻塞）。 */
@@ -232,7 +236,8 @@ async function main() {
     try {
       resp = await fetch(API_BASE + apiPath, { method, headers, body: sendBody });
     } catch (e) {
-      die("请求失败: " + e.message);
+      // 网络层失败：凭证没问题，重试可能成功 —— 用 4 让调用方别去提示重登
+      die("请求失败: " + e.message, EXIT_NET);
     }
     const text = await resp.text();
     process.stdout.write("HTTP " + resp.status + "\n" + text + "\n");

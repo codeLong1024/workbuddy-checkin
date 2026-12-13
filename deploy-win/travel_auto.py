@@ -13,8 +13,8 @@
 
 退出码沿用 travel.py 约定:
     0  本次动作完成 / 无需动作
-    1  业务失败
-    2  登录态失效，需重新登录 WorkBuddy 客户端
+    1  业务失败或环境错误（派出侧，交给 wb-task 重试）
+    2  登录态/鉴权通道不可用（领奖侧已自动把下次触发时间往后挪，重登后可补领）
 """
 
 import importlib.util
@@ -228,6 +228,15 @@ def main():
         if action == "claim":
             reschedule_login_retry()
         return 2
+    except travel.OracleError as exc:
+        # oracle 层的布局/传输/契约/凭证错误。领奖任务此刻已经触发过一次，
+        # 不复位触发时间就永远不再运行 —— 这正是本模块第 38 行注释要防的事，
+        # 但它曾被 SystemExit 分支静默吞掉（travel.py 的 call() 里 sys.exit）。
+        print("鉴权通道不可用: {}".format(exc))
+        if action == "claim":
+            reschedule_login_retry()
+            return 2
+        return 1          # 派出失败交给 wb-task 重试
     except SystemExit as exc:
         return int(exc.code or 0)
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
