@@ -138,20 +138,35 @@ class TestFindOracleDir(unittest.TestCase):
 
 
 class TestFindExe(unittest.TestCase):
-    """客户端定位：5.12.3+ 版本化布局取 versions/<最大版本>/WorkBuddy-app.exe，
-    旧布局回退顶层 WorkBuddy.exe；都没有时返回 None（不得返回不存在的路径）。"""
+    """真身定位：先按资源落地排除启动器/stub，再能力探测验真。
 
-    def _mk_exe(self, *parts):
+    5.13.1 升级期 stub / gc-deleting 目录也带同名 exe 且版本号相同，按名字猜
+    会误选启动器并弹「WorkBuddy 无法启动」GUI 框。现在两道关卡：
+      - _has_runtime(): 候选旁必须有 resources/app.asar.unpacked
+      - _probe_exe():   能当 node 跑出探针标记的才是真身
+    全部失败立即抛 OracleLayoutError，不空等超时。
+    """
+
+    def _mk_exe(self, *parts, runtime=True):
         p = os.path.join(self.tmp, *parts)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         open(p, "w").close()
+        if runtime:
+            os.makedirs(os.path.join(os.path.dirname(p), "resources", "app.asar.unpacked"),
+                        exist_ok=True)
         return p
 
     def setUp(self):
         self._td = tempfile.TemporaryDirectory()
         self.tmp = self._td.name
+        # 用假 exe 做路径判据测试，能力探测一律 mock 成通过（测的是枚举/筛选逻辑）。
+        self._orig_probe = AUTH._probe_exe
+        AUTH._probe_exe = lambda exe: (True, "")
+        AUTH._exe_cache.clear()
 
     def tearDown(self):
+        AUTH._probe_exe = self._orig_probe
+        AUTH._exe_cache.clear()
         self._td.cleanup()
 
     def test_versions_layout_picks_max(self):
@@ -173,8 +188,30 @@ class TestFindExe(unittest.TestCase):
         self.assertEqual(AUTH.find_exe(self.tmp),
                          os.path.join(self.tmp, "WorkBuddy.exe"))
 
-    def test_nothing_installed(self):
-        self.assertIsNone(AUTH.find_exe(os.path.join(self.tmp, "nope")))
+    def test_stub_and_launcher_excluded(self):
+        """stub / 根目录 launcher 没有 unpacked 资源，必须在枚举阶段就被排除。"""
+        stub = self._mk_exe("versions", ".5.13.1.stub", "WorkBuddy.exe", runtime=False)
+        launcher = self._mk_exe("WorkBuddy.exe", runtime=False)
+        real = self._mk_exe("versions", "5.13.1", "WorkBuddy-app.exe")
+        got = AUTH.find_exe(self.tmp)
+        self.assertEqual(got, real)
+        self.assertNotIn(stub, AUTH._exe_candidates(self.tmp))
+        self.assertNotIn(launcher, AUTH._exe_candidates(self.tmp))
+
+    def test_nothing_installed_raises_fast(self):
+        """无候选立即抛错并列出原因，不返回 None 让调用方空等后续超时。"""
+        with self.assertRaises(AUTH.OracleLayoutError) as ctx:
+            AUTH.find_exe(os.path.join(self.tmp, "nope"))
+        self.assertIn("未落地", str(ctx.exception))
+
+    def test_probe_failure_raises_with_reasons(self):
+        """候选存在但探测失败时，立即抛错并逐条列出失败原因。"""
+        self._mk_exe("versions", "5.13.1", "WorkBuddy-app.exe")
+        AUTH._probe_exe = lambda exe: (False, "退出码 2")
+        with self.assertRaises(AUTH.OracleLayoutError) as ctx:
+            AUTH.find_exe(self.tmp)
+        self.assertIn("探测失败", str(ctx.exception))
+        self.assertIn("退出码 2", str(ctx.exception))
 
     def test_missing_exe_raises_not_crash(self):
         """客户端不存在时 request() 抛 OracleError（调用方映射退出码 2）。"""
@@ -242,13 +279,13 @@ class TestCliGuards(unittest.TestCase):
     def test_travel_no_client(self):
         p = self._run("travel/scripts/travel.py", "status")
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-        self.assertIn("未找到 WorkBuddy 客户端", p.stdout)
+        self.assertIn("客户端运行时未落地", p.stdout)
         self.assertNotIn("Traceback", p.stderr)
 
     def test_checkin_no_client(self):
         p = self._run("checkin/scripts/checkin.py", "--dry-run")
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-        self.assertIn("未找到 WorkBuddy 客户端", p.stdout)
+        self.assertIn("客户端运行时未落地", p.stdout)
         self.assertNotIn("Traceback", p.stderr)
 
     def test_travel_no_shared_module(self):

@@ -128,13 +128,14 @@ WBCRED {"schema":2,"ok":true,"token":"…","expiresAt":1765…,"uid":"…","prof
 | 5.11.3 – 5.12.2 | 是 Electron 本体，但把传入目录当 GUI 启动 | 同左 | `ELECTRON_RUN_AS_NODE=1` + 传 `main.js` |
 | **≥ 5.12.3** | **变成启动器**：只打 `activation-log launch ...` 再派生子进程，不接受 `ELECTRON_RUN_AS_NODE` 执行脚本 | `versions/<x.y.z>/WorkBuddy-app.exe` | 用 `WorkBuddy-app.exe` 当解释器 + `ELECTRON_RUN_AS_NODE=1` + 传 `main.js` |
 
-`wb_oracle_client.find_exe()` 已封装上述差异（扫 `versions/` 取版本号最大者，逐级回退）。若误用顶层 `WorkBuddy.exe`，症状是 stdout 只有 activation-log 两行、报「oracle 输出异常」。
+`wb_oracle_client.find_exe()` 已封装上述差异：**先按资源落地筛候选**（目录须有 `resources/app.asar.unpacked`），**再逐个能力探测**（`ELECTRON_RUN_AS_NODE=1 exe -e` 能打出探针标记才是真身）。5.13.1 起升级期会短暂留下 `versions/.5.13.1.stub/`、`versions/.5.12.3.gc-deleting/` 等半安装目录，它们也带一个 `WorkBuddy.exe` 启动器且版本号与正式目录相同——按名字/版本号猜会误选并弹「WorkBuddy 无法启动」GUI 框，能力探测天然免疫。全部候选失败时立即抛 `OracleLayoutError` 并列出逐个原因（不空等超时）；可用 `WB_ORACLE_EXE` 显式钉死真身排障。若误用顶层 `WorkBuddy.exe`，症状是 stdout 只有 activation-log 两行、报「oracle 输出异常」。
 
 ## 故障排查
 
 | 现象 | 处理 |
 |---|---|
 | 输出只有 `activation-log launch ...` | 用了 5.12.3+ 的顶层启动器当解释器；改用 `versions/<x>/WorkBuddy-app.exe`（`find_exe()` 自动处理） |
+| 弹「WorkBuddy 无法启动」窗口 / `OracleLayoutError: 探测失败` | 升级期 stub / gc-deleting 半安装目录被当成真身跑了；`find_exe()` 已按资源落地 + 能力探测排除，升级客户端后重新定位即可 |
 | `原生绑定不可用` | 没客户端本体当解释器，或缺 `ELECTRON_RUN_AS_NODE=1`；仍失败说明客户端结构变了，见 docs |
 | `accessToken 读取失败` | 保护钥换代。跑 `check` 看 `protectorKeyId` 是否变化，按 docs 重校 |
 | `accessToken 不是 $wbEncrypted 信封` | 登录态格式又变了，见 docs「背景」节 |

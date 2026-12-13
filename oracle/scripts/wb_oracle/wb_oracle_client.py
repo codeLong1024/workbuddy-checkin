@@ -43,34 +43,114 @@ def _bin_names():
     return ("WorkBuddy-app.exe", "WorkBuddy-app", "WorkBuddy.exe", "WorkBuddy")
 
 
-def find_exe(base=None):
-    """返回可执行脚本的 Electron 路径，客户端不存在时返回 None。
+_PROBE_MARK = "WB_ORACLE_NODE_OK"
+_PROBE_TIMEOUT = 2          # 真身起进程 <1s；2s 还没出标记即判失败，不空等
+_exe_cache = {}
 
-    5.12.3 起 Windows 客户端改为版本化布局：顶层 WorkBuddy.exe 只是启动器
-    （打 activation-log 后派生子进程），不再接受 ELECTRON_RUN_AS_NODE 跑脚本；
-    真实运行时在 versions/<x.y.z>/WorkBuddy-app.exe，取版本号最大者。
-    无版本化目录（旧布局 / macOS）时回退到根目录下的裸二进制。
+
+class OracleLayoutError(OracleError):
+    """客户端运行时定位/探测失败 —— 与登录态无关，调用方不要提示重登。"""
+
+
+def _probe_exe(exe):
+    """能力探测：让候选 exe 以 node 模式跑一段内联 JS，能打出标记才是真身。
+
+    返回 (ok, reason)：失败时给出一句可诊断原因，绝不让调用方干等超时。
+    不读 main.js、不碰登录态、不依赖目录名/版本号。
     """
-    base = base or _default_base()
-    ver_dir = os.path.join(base, "versions")
-    best = None
+    env = os.environ.copy()
+    env["ELECTRON_RUN_AS_NODE"] = "1"
     try:
-        for name in os.listdir(ver_dir):
-            parts = tuple(int(x) for x in name.split(".") if x.isdigit())
-            for b in _bin_names():
-                cand = os.path.join(ver_dir, name, b)
-                if os.path.isfile(cand) and (best is None or parts > best[0]):
-                    best = (parts, cand)
-                    break
+        proc = subprocess.run(
+            [exe, "-e", "process.stdout.write('%s')" % _PROBE_MARK],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=_PROBE_TIMEOUT, env=env)
+    except subprocess.TimeoutExpired:
+        return False, "探测超时 %ss" % _PROBE_TIMEOUT
+    except OSError as e:
+        return False, "无法启动 (%s)" % e
+    if proc.returncode != 0:
+        return False, "退出码 %d" % proc.returncode
+    if _PROBE_MARK not in (proc.stdout or ""):
+        return False, "无探针标记"
+    return True, ""
+
+
+def _has_runtime(exe):
+    """候选旁边是否落地了真实运行时资源（resources/app.asar.unpacked）。
+
+    这一步必须在探测前做：启动器（根 WorkBuddy.exe）、升级 stub、
+    `.gc-deleting` 临时目录都没有这份资源，跑它们不会安静失败，而是弹
+    「WorkBuddy 无法启动」的 GUI 错误框 —— 之前能力探测把所有候选挨个
+    跑了一遍，正是弹窗来源。老布局（5.11 扁平）的根真身自带 unpacked，
+    不受影响；macOS 的 Resources 在 .app/Contents/Resources，布局不同，
+    不套此判据。
+    """
+    if sys.platform == "darwin":
+        return True
+    return os.path.isdir(os.path.join(
+        os.path.dirname(exe), "resources", "app.asar.unpacked"))
+
+
+def _exe_candidates(base):
+    """枚举有完整运行时资源的真身候选，启动器/stub 在这里就被排除。
+
+    能力探测负责验真，结构判据负责不碰会弹窗的东西 —— 两道关卡，缺一不可。
+    """
+    out = []
+    ver_dir = os.path.join(base, "versions")
+    try:
+        names = os.listdir(ver_dir)
     except OSError:
-        pass
-    if best:
-        return best[1]
+        names = []
+    # 大版本优先只为少探几次；判定权完全在探测，顺序不影响正确性。
+    def vkey(n):
+        return tuple(int(x) for x in n.split(".") if x.isdigit())
+    for name in sorted(names, key=vkey, reverse=True):
+        for b in _bin_names():
+            cand = os.path.join(ver_dir, name, b)
+            if os.path.isfile(cand) and _has_runtime(cand):
+                out.append(cand)
     for b in _bin_names():
         legacy = os.path.join(base, b)
-        if os.path.isfile(legacy):
-            return legacy
-    return None
+        if os.path.isfile(legacy) and _has_runtime(legacy):
+            out.append(legacy)
+    return out
+
+
+def find_exe(base=None):
+    """返回能当 Node 解释器用的 Electron 真身，找不到返回 None。
+
+    判据是能力探测而非路径猜测：逐个候选跑内联 JS，能输出标记的才是真身。
+    5.11→5.12→5.13 的布局变迁、升级期的 stub / gc-deleting 垃圾目录都不需要
+    再改代码。环境变量 WB_ORACLE_EXE 可显式钉死（跳过探测，排障用）。
+    进程内按候选清单缓存：同一进程重复调用零开销；客户端升级导致候选变化时
+    缓存 key 随之变化，自动失效。
+    """
+    pinned = os.environ.get("WB_ORACLE_EXE")
+    if pinned:
+        if os.path.isfile(pinned):
+            return pinned
+        raise OracleLayoutError("WB_ORACLE_EXE 指向的文件不存在: %s" % pinned)
+    base = base or _default_base()
+    cands = _exe_candidates(base)
+    key = (base, tuple(cands))
+    if key in _exe_cache:
+        return _exe_cache[key]
+    if not cands:
+        raise OracleLayoutError(
+            "客户端运行时未落地: %s 下无带完整资源的可执行候选" % base)
+    failures = []
+    for cand in cands:
+        ok, reason = _probe_exe(cand)
+        if ok:
+            _exe_cache[key] = cand
+            return cand
+        failures.append("%s (%s)" % (cand, reason))
+    # 全部候选失败：立即抛错并列出逐个原因，不返回 None 让调用方等到后续超时。
+    raise OracleLayoutError(
+        "Electron 真身探测失败，%d 个候选均不可用:\n  %s"
+        % (len(failures), "\n  ".join(failures)))
 
 
 def find_dir(here=None):
