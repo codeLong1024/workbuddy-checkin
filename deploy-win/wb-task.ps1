@@ -27,9 +27,22 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Home_  = if ($env:USERPROFILE) { $env:USERPROFILE } else { 'C:\Users\Administrator' }
-$Py     = Join-Path $Home_ '.workbuddy\binaries\python\versions\3.13.12\python.exe'
 $Root   = Join-Path $Home_ '.workbuddy\scripts'
 $LogDir = Join-Path $Root 'logs'
+
+# python 真身解析：versions\current 是指针文件（内容如 "3.13.12"），客户端
+# 升级自带 python 后无需改本脚本；指针失效再 glob 取最大版本号。两者皆空
+# 时走下方 Test-Path 分支，落「python not found」日志后 exit 3，不静默。
+$PyDir = Join-Path $Home_ '.workbuddy\binaries\python\versions'
+$PyVer = try { (Get-Content (Join-Path $PyDir 'current') -Raw -EA Stop).Trim() } catch { '' }
+if ($PyVer -and -not (Test-Path (Join-Path $PyDir "$PyVer\python.exe"))) { $PyVer = '' }
+if (-not $PyVer) {
+  $cand = Get-ChildItem $PyDir -Directory -EA SilentlyContinue |
+          Where-Object { $_.Name -match '^\d+(\.\d+)+$' } |
+          Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+  if ($cand) { $PyVer = $cand.Name }
+}
+$Py = if ($PyVer) { Join-Path $PyDir "$PyVer\python.exe" } else { Join-Path $PyDir '_unresolved_\python.exe' }
 
 switch ($Task) {
   'checkin'       { $pyArgs = @((Join-Path $Root 'checkin\checkin.py'));               $logName = 'checkin'; $maxRetry = 2 }
