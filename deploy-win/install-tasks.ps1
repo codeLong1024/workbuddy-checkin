@@ -52,17 +52,8 @@ foreach ($j in $jobs) {
   }
 }
 
-# ---- python 探测（WorkBuddy 自带 binaries，取最新版本目录）----
-$pyDir = Join-Path (Split-Path -Parent $RuntimeRoot) 'binaries\python\versions'
-$py = Get-ChildItem $pyDir -Directory -ErrorAction SilentlyContinue |
-      Where-Object { $_.Name -match '^\d+\.\d+' } |
-      Sort-Object Name -Descending | Select-Object -First 1
-if ($py) {
-  $Py = Join-Path $py.FullName 'python.exe'
-} else {
-  $Py = 'python'   # 兜底走 PATH
-  Write-Warning "未找到 binaries\python，回退 PATH 中的 python"
-}
+# python 不在部署期探测/固化：wb-task.ps1 运行时读 versions\current 指针动态
+# 解析，客户端升级自带 python 后无需重跑本脚本。
 
 # BOM 校验由维护者在提交前执行：两个 ps1 均须带 UTF-8 BOM
 
