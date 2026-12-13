@@ -27,6 +27,8 @@ WorkBuddy「Buddy 加油站」每日积分自动签到：读客户端登录态�
 
 ## 手动安装
 
+> 以下为 bash 写法（Git Bash / macOS / Linux）。纯 PowerShell 环境的等价命令见 [`deploy-win/README.md`](../deploy-win/README.md)「PowerShell 手动安装」节。
+
 ```bash
 # 1. 放置脚本（oracle 先按 ../oracle/README.md 装好）
 mkdir -p ~/.workbuddy/scripts/checkin

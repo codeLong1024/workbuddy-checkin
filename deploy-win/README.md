@@ -51,5 +51,20 @@ Unregister-ScheduledTask -TaskName 'WorkBuddyTravelClaim' -Confirm:$false
 ## 注意事项
 
 - `wb-task.ps1` 与 `install-tasks.ps1` **必须带 UTF-8 BOM**：PowerShell 5.1 对无 BOM 文件按 ANSI 读取，中文会静默乱码。
-- 日志在 `~\.workbuddy\scripts\logs\`（checkin.log / travel.log），排查先看这里。
-- python 路径指向 WorkBuddy 客户端自带 `binaries\python`；客户端卸载后需改用系统 python（脚本会自动回退 PATH）。
+- 日志在 `~\.workbuddy\scripts\logs\`（checkin.log / travel.log），排查先看这里。**静默 = 健康**（成功但无事可做的事不记）。
+- **python 路径由 `wb-task.ps1` 运行时动态解析**：优先读 `~\.workbuddy\binaries\python\versions\current` 指针文件，失效则 glob 取最大版本目录。客户端升级自带 python 后**无需重跑安装脚本**。**无 PATH 兜底**——若客户端整个卸载（`binaries\python` 不存在），任务会落一条 `ERROR python not found` 日志后 exit 3 停止，此时需自行把 `$Py` 指到系统 python 或重装客户端。
+- ⚠️ **手动 `travel.py depart` 会绕过本调度层**：直接跑 `travel.py depart` 派出后，`WorkBuddyTravelClaim` 仍停在占位 2030，没人到点领奖。补跑一次 `python ~\.workbuddy\scripts\travel\travel_auto.py depart` 校准（它的 traveling 分支会把领奖时间改写为本次到达时间），或直接改用 `travel_auto.py depart` 作为日常派出入口。
+
+## PowerShell 手动安装（无 Git Bash 时）
+
+各模块 README 的「手动安装」用的是 POSIX `mkdir -p` / `cp`（`~` = 你的家目录）。纯 PowerShell 下等价：
+
+```powershell
+$root = "$env:USERPROFILE\.workbuddy\scripts"
+New-Item -ItemType Directory -Force "$root\wb_oracle", "$root\checkin", "$root\travel" | Out-Null
+Copy-Item <仓库路径>\oracle\scripts\wb_oracle\* "$root\wb_oracle\" -Recurse -Force
+Copy-Item <仓库路径>\checkin\scripts\checkin.py "$root\checkin\" -Force
+Copy-Item <仓库路径>\travel\scripts\travel.py  "$root\travel\" -Force
+# 验证（业务层跑通即整链通）：
+python "$root\travel\travel.py" status
+```

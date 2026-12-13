@@ -24,12 +24,13 @@ checkin / travel 的**共同依赖**，不含业务逻辑。客户端 2026-09 �
 1. **检查**：`ls ~/.workbuddy/scripts/wb_oracle/main.js`
    - 已存在 → 跳过；不存在 → 复制整个目录（含 `wb_oracle_client.py`）：
      `mkdir -p ~/.workbuddy/scripts/wb_oracle && cp <仓库路径>/oracle/scripts/wb_oracle/* ~/.workbuddy/scripts/wb_oracle/`
-2. **验证**：用 Python 侧共享层自检（它会自动定位客户端二进制，无需手填路径）
+2. **验证**：用 Python 侧共享层自检（它会自动定位客户端二进制，无需手填路径；下例假设脚本落在默认位置，非默认用 `WB_ORACLE_DIR` 指定）
    ```bash
-   python -c "import sys; sys.path.insert(0, 'C:/Users/<用户名>/.workbuddy/scripts/wb_oracle'); \
+   O=~/.workbuddy/scripts/wb_oracle
+   python -c "import sys; sys.path.insert(0, r'$O'); \
    import wb_oracle_client as a; print(a.find_exe()); \
    import subprocess, os; env=dict(os.environ, ELECTRON_RUN_AS_NODE='1'); \
-   print(subprocess.run([a.find_exe(), r'C:/Users/<用户名>/.workbuddy/scripts/wb_oracle', 'check'], \
+   print(subprocess.run([a.find_exe(), r'$O', 'check'], \
    capture_output=True, text=True, env=env, timeout=120).stdout)"
    ```
    - 第一行应打出 `versions/<版本>/WorkBuddy-app.exe`；第二行输出含 `protectorKeyId` 与 `tokenLength` 即成功
@@ -41,6 +42,8 @@ checkin / travel 的**共同依赖**，不含业务逻辑。客户端 2026-09 �
 
 ## 手动安装
 
+> 以下为 bash 写法（Git Bash / macOS / Linux）。纯 PowerShell 环境的等价命令见 [`deploy-win/README.md`](../deploy-win/README.md)「PowerShell 手动安装」节。
+
 ```bash
 mkdir -p ~/.workbuddy/scripts/wb_oracle
 cp oracle/scripts/wb_oracle/* ~/.workbuddy/scripts/wb_oracle/
@@ -51,7 +54,7 @@ cp oracle/scripts/wb_oracle/* ~/.workbuddy/scripts/wb_oracle/
 一般由 checkin / travel 脚本内部调用。命令行直接排查时**不要手写客户端路径**，让共享层定位：
 
 ```bash
-O="C:/Users/<用户名>/.workbuddy/scripts/wb_oracle"
+O=~/.workbuddy/scripts/wb_oracle
 WB=$(python -c "import sys; sys.path.insert(0,'$O'); import wb_oracle_client as a; print(a.find_exe())")
 export ELECTRON_RUN_AS_NODE=1
 

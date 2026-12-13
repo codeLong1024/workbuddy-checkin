@@ -52,6 +52,8 @@ WorkBuddy 成长空间「派猫旅行」：每日派出暴富喵去旅行（1-4 
 
 ## 手动安装
 
+> 以下为 bash 写法（Git Bash / macOS / Linux）。纯 PowerShell 环境的等价命令见 [`deploy-win/README.md`](../deploy-win/README.md)「PowerShell 手动安装」节。
+
 ```bash
 # 1. 放置脚本（oracle 先按 ../oracle/README.md 装好）
 mkdir -p ~/.workbuddy/scripts/travel

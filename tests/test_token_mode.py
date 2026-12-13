@@ -69,7 +69,7 @@ class TestGateMatrix(unittest.TestCase):
         if allow is not None:
             env["WB_ORACLE_ALLOW_TOKEN"] = allow
         return subprocess.run([NODE, MAIN_JS, subcommand],
-                              capture_output=True, text=True, env=env, timeout=60)
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=60)
 
     def test_token_gate_variants_denied(self):
         """除字面 "1" 外的一切值都必须拒绝（防 truthy 误放行）。"""
@@ -176,7 +176,8 @@ class TestProfileDetection(unittest.TestCase):
             [NODE, "-e",
              'const m=require(process.argv[1]); console.log(JSON.stringify(' + js_expr + '))',
              MAIN_JS.replace(os.sep, "/"), *args],
-            capture_output=True, text=True, timeout=60)
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
         return json.loads(p.stdout.strip())
 

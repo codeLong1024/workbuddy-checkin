@@ -274,7 +274,7 @@ class TestCliGuards(unittest.TestCase):
         else:
             env["WB_ORACLE_DIR"] = oracle       # 测「缺共享层」
         return subprocess.run([sys.executable, os.path.join(ROOT, script), *args],
-                              capture_output=True, text=True, env=env, timeout=120)
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=120)
 
     def test_travel_no_client(self):
         p = self._run("travel/scripts/travel.py", "status")
@@ -304,21 +304,21 @@ class TestCliGuards(unittest.TestCase):
     def test_travel_unknown_command(self):
         env = dict(os.environ, WB_ORACLE_DIR=ORACLE_DIR)
         p = subprocess.run([sys.executable, os.path.join(ROOT, "travel/scripts/travel.py"), "bogus"],
-                           capture_output=True, text=True, env=env, timeout=60)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=60)
         self.assertEqual(p.returncode, 1)
         self.assertIn("未知命令", p.stdout)
 
     def test_travel_no_args_prints_usage(self):
         env = dict(os.environ, WB_ORACLE_DIR=ORACLE_DIR)
         p = subprocess.run([sys.executable, os.path.join(ROOT, "travel/scripts/travel.py")],
-                           capture_output=True, text=True, env=env, timeout=60)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=60)
         self.assertEqual(p.returncode, 1)
         self.assertIn("用法", p.stdout)
 
     def test_checkin_bad_flag(self):
         env = dict(os.environ, WB_ORACLE_DIR=ORACLE_DIR)
         p = subprocess.run([sys.executable, os.path.join(ROOT, "checkin/scripts/checkin.py"), "--nope"],
-                           capture_output=True, text=True, env=env, timeout=60)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=60)
         self.assertEqual(p.returncode, 2)          # argparse 用法错误
         self.assertIn("usage", p.stderr.lower())
 
@@ -397,7 +397,7 @@ class TestOracleAssets(unittest.TestCase):
     def test_main_js_syntax(self):
         path = os.path.join(ORACLE_DIR, "main.js")
         p = subprocess.run([shutil.which("node"), "--check", path],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertEqual(p.returncode, 0, p.stderr)
 
 
@@ -420,7 +420,8 @@ class TestOracleIntegration(unittest.TestCase):
     def _oracle(self, *args):
         env = dict(os.environ, ELECTRON_RUN_AS_NODE="1")
         return subprocess.run([self.exe, self.ORACLE, *args],
-                              capture_output=True, text=True, timeout=180, env=env)
+                              capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=180, env=env)
 
     def test_check(self):
         p = self._oracle("check")
@@ -448,7 +449,7 @@ class TestOracleIntegration(unittest.TestCase):
         """
         env = dict(os.environ, WB_ORACLE_DIR=self.ORACLE)
         p = subprocess.run([sys.executable, os.path.join(ROOT, "travel/scripts/travel.py"), "status"],
-                           capture_output=True, text=True, env=env, timeout=180)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=180)
         if p.returncode == 2:
             self.skipTest("登录态不可用（未登录客户端？）: {}".format((p.stdout + p.stderr).strip()[:200]))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)

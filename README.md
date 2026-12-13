@@ -45,6 +45,10 @@ WorkBuddy / 腾讯 copilot 每日打卡积分全家桶 —— 读本机客户端
 python -m unittest discover -s tests -v
 ```
 
+> 纯离线测试（mock 登录态与接口），不需要客户端在跑。Windows 下若 PATH 没有 python，可用 WorkBuddy 客户端自带的：`%USERPROFILE%\.workbuddy\binaries\python\versions\<current 指针指向的版本>\python.exe`（解析规则见 deploy-win/README.md）。
+
+> 各模块 README 的「默认触发时间」（签到 09:10 / 派猫 08:00）面向 **AI 助手自动化**；deploy-win 计划任务用 06:09 / 05:03，是刻意错峰——派猫 05:03 出发、约 1-4h 后到达领奖，与 06:09 签到分开，避免同一时刻两次起 Electron 进程互抢。
+
 ## 安全
 
 - 脚本不存储任何凭证，不存在配置文件；token 不落盘、不进日志、不进 argv。仅在显式门禁（`WB_ORACLE_ALLOW_TOKEN=1` + `token` 子命令）下，token 可经 stdout 管道一次性输出给本机可信进程（详见 oracle/README.md「token 模式」）；其余模式不输出任何凭证
